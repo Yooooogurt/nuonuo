@@ -853,7 +853,7 @@ NSString* ResolveQuotesEditablePath() {
 }
 
 - (void)setupStatusBarItemWithAssetsDir:(NSString*)assetsDir {
-    statusItem_ = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableLength];
+    statusItem_ = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
     NSStatusBarButton* btn = statusItem_.button;
     if (btn) {
         NSImage* icon = [[NSImage alloc] initWithContentsOfFile:[assetsDir stringByAppendingPathComponent:@"nuonuo_icon.png"]];

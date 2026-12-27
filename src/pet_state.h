@@ -763,7 +763,6 @@ private:
     bool parkour_charging_wall_ = false;
     bool wall_is_left_ = true;
     int wall_kicks_left_ = 0;
-    double post_kick_run_dist_ = 0.0;
     bool skid_after_sprint_ = false;
 
     // Hair-tie prop physics & fetch state
