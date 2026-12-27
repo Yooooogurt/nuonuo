@@ -1,0 +1,15 @@
+# Personal photos & videos (do not upload)
+糯糯照片/
+
+# Build intermediates
+build/
+*.o
+*.obj
+*.res
+
+# Local runtime user preferences
+config.ini
+
+# Python cache
+__pycache__/
+*.py[cod]
