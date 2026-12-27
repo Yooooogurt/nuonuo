@@ -96,7 +96,36 @@ def build_parts(base: Image.Image):
     head_arr[:, :, 3] *= np.clip(head_m, 0.0, 1.0)
     head_img = Image.fromarray(np.clip(head_arr, 0, 255).astype(np.uint8), mode="RGBA")
 
-    # --- 5. CLEAN SEALED TORSO ---
+    # Expressive eating-head variants (focused half-squint & blissful closed-eye munching!)
+    # Eye boxes measured on base head: near eye=(252..280, 78..102), far eye=(298..320, 78..101)
+    def make_eat_head(closed_tight: bool) -> Image.Image:
+        eh = head_img.copy()
+        ed = ImageDraw.Draw(eh)
+        fur = (246, 243, 236, 255)
+        lid_shade = (224, 218, 212, 255)
+        ink = (58, 45, 39, 255)
+        if closed_tight:
+            # Soft furry eyelids cleanly covering both eyes + happy focused curved munch eyes (︶ ︶)
+            ed.ellipse([250, 77, 282, 103], fill=fur)
+            ed.ellipse([296, 77, 322, 102], fill=fur)
+            ed.arc([252, 81, 280, 99], start=12, end=168, fill=lid_shade, width=5)
+            ed.arc([297, 81, 320, 98], start=12, end=168, fill=lid_shade, width=5)
+            ed.arc([253, 83, 279, 98], start=10, end=170, fill=ink, width=3)
+            ed.arc([298, 83, 319, 97], start=10, end=170, fill=ink, width=3)
+        else:
+            # Focused half-squinted eyelids lowered 60% looking down into the kibble bowl!
+            ed.pieslice([250, 76, 282, 102], start=175, end=365, fill=fur)
+            ed.rectangle([251, 77, 281, 91], fill=fur)
+            ed.pieslice([296, 76, 322, 101], start=175, end=365, fill=fur)
+            ed.rectangle([297, 77, 321, 91], fill=fur)
+            ed.arc([252, 84, 280, 97], start=15, end=165, fill=ink, width=3)
+            ed.arc([297, 84, 320, 96], start=15, end=165, fill=ink, width=3)
+        return eh
+
+    head_eat_half = make_eat_head(closed_tight=False)
+    head_eat_closed = make_eat_head(closed_tight=True)
+
+    # --- 5. CLEAN SEALED TORSO + ADORABLE SOFT PRIMORDIAL POUCH (小肚腩) ---
     torso_poly = poly_mask([
         (52, 108), (92, 84), (148, 76), (222, 86), (274, 114),
         (282, 150), (268, 180), (240, 200), (192, 207), (126, 205),
@@ -121,11 +150,26 @@ def build_parts(base: Image.Image):
     idraw = ImageDraw.Draw(ink_layer)
     idraw.arc([44, 86, 280, 207], start=16, end=156, fill=(64, 52, 46, 255), width=3)
     ink_arr = np.asarray(ink_layer, dtype=np.float32)
-    belly_vis = np.clip((xx - 88.0) / 14.0, 0.0, 1.0) * np.clip((186.0 - xx) / 14.0, 0.0, 1.0)
-    chest_vis = np.clip((xx - 232.0) / 14.0, 0.0, 1.0)
-    ink_mask = np.clip(belly_vis + chest_vis, 0.0, 1.0) * np.clip((yy - 162.0) / 14.0, 0.0, 1.0)
+    chest_vis = np.clip((xx - 196.0) / 16.0, 0.0, 1.0)
+    ink_mask = chest_vis * np.clip((yy - 162.0) / 14.0, 0.0, 1.0)
     ink_arr[:, :, 3] *= ink_mask
     torso_img = Image.alpha_composite(torso_img, Image.fromarray(np.clip(ink_arr, 0, 255).astype(np.uint8), mode="RGBA"))
+
+    # Sculpted hanging feline primordial pouch (小肚腩) drooping softly below lower belly (x=82..204, y=182..222)!
+    # Drawn as its own soft sub-layer so it seamlessly blends into torso fur AND sways gently with gait inertia!
+    pouch_img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(pouch_img)
+    # Soft white fluffy belly pouch fill (slightly fuller toward rear belly, authentic cat primordial pouch!)
+    pd.ellipse([76, 176, 206, 222], fill=(246, 243, 236, 255))
+    # Subtle soft underside shadow giving plump 3D volume
+    pd.arc([82, 182, 200, 220], start=18, end=162, fill=(224, 218, 210, 210), width=7)
+    # Crisp comic dark-brown ink outline along the drooping underside curve
+    pd.arc([76, 176, 206, 222], start=12, end=166, fill=(64, 52, 46, 255), width=3)
+    # Softly feather top edge (y < 194) so it melts invisibly into the white belly fur!
+    p_arr = np.asarray(pouch_img, dtype=np.float32)
+    top_f = np.clip((yy - 178.0) / 14.0, 0.0, 1.0)
+    p_arr[:, :, 3] *= np.where(yy < 194.0, top_f, 1.0)
+    pouch_img = Image.fromarray(np.clip(p_arr, 0, 255).astype(np.uint8), mode="RGBA")
 
     def shade_far(img: Image.Image, factor=0.90) -> Image.Image:
         a = np.asarray(img, dtype=np.float32).copy()
@@ -148,7 +192,11 @@ def build_parts(base: Image.Image):
         "front_pivot": (206.0, 186.0),
         "torso": torso_img,
         "torso_center": (172.0, 150.0),
+        "pouch": pouch_img,
+        "pouch_pivot": (138.0, 198.0),
         "head": head_img,
+        "head_eat_half": head_eat_half,
+        "head_eat_closed": head_eat_closed,
         "head_pivot": (246.0, 132.0),
         "mouth_local": (293.0, 117.0),  # Exact pixel of Nuonuo's mouth in rig_base_cat!
     }
@@ -378,12 +426,21 @@ def render_pose(parts, params, canvas_w=520, canvas_h=420):
         canvas_w, canvas_h, far_front_dst, joint_x=0.0, joint_y=38.0
     ))
 
-    # 3. Sealed Torso
+    # 3. Sealed Torso + Hanging Primordial Pouch (小肚腩 with subtle inertia bounce!)
     torso_dst = (ox + tcx + body_dx, oy + tcy + body_dy)
     canvas = Image.alpha_composite(canvas, transform_part(
         parts["torso"], parts["torso_center"],
         body_tilt, body_sx, body_sy,
         canvas_w, canvas_h, torso_dst
+    ))
+    pouch_dst = body_point(parts["pouch_pivot"])
+    pouch_dst = (pouch_dst[0] + params.get("pouch_dx", 0.0), pouch_dst[1] + params.get("pouch_dy", 0.0))
+    canvas = Image.alpha_composite(canvas, transform_part(
+        parts["pouch"], parts["pouch_pivot"],
+        body_tilt + params.get("pouch_tilt", 0.0),
+        body_sx * params.get("pouch_sx", 1.0),
+        body_sy * params.get("pouch_sy", 1.0),
+        canvas_w, canvas_h, pouch_dst
     ))
 
     # 4. Near Legs
@@ -452,6 +509,8 @@ def generate_cycles(sheet_path: str, out_dir: str, preview_dir: str):
             "body_tilt": math.sin(ph) * 1.8,
             "body_sx": 1.0,
             "body_sy": 1.0,
+            "pouch_dy": math.sin(ph * 2.0 - 0.7) * 2.2,
+            "pouch_tilt": math.sin(ph - 0.5) * 2.4,
             "tail_base": -12.0 + math.sin(ph - 0.4) * 14.0,
             "tail_wave": math.sin(ph - 1.3) * 18.0,
             "nh_ang": nh_ang, "nh_knee": nh_knee,
@@ -492,6 +551,8 @@ def generate_cycles(sheet_path: str, out_dir: str, preview_dir: str):
             "body_tilt": -vel * 7.5,
             "body_sx": 1.0 + stretch * 0.10,
             "body_sy": 1.0 - stretch * 0.06,
+            "pouch_dy": -math.sin(ph - 0.6) * 4.2,
+            "pouch_sy": 1.0 - stretch * 0.10,
             "tail_base": -44.0 + stretch * 14.0,
             "tail_wave": math.sin(ph - 1.0) * 18.0,
             "nh_ang": nh_ang, "nh_knee": nh_knee,
@@ -611,17 +672,20 @@ def generate_cycles(sheet_path: str, out_dir: str, preview_dir: str):
         print(f"Saved signature pose {out_path}")
         return c
 
-    # 1. wall_kick: Hollow-Knight wall-cling & kick! (true feline hock folding -negative!)
+    # 1. wall_kick: Explosive Hollow-Knight wall-kick rebound!
+    #    Hind legs coiled tightly pressing hard into the wall like a loaded spring;
+    #    front paws & head driving eagerly AWAY from the wall for raw launch energy!
     wk_raw = render_pose(parts, {
         "body_dx": 16.0, "body_dy": 16.0,
-        "body_tilt": -70.0,
-        "body_sx": 0.94, "body_sy": 1.04,
-        "tail_base": -10.0, "tail_wave": 20.0,
-        "nh_ang": -64.0, "nh_knee": -22.0,
-        "fh_ang": -56.0, "fh_knee": -18.0,
-        "nf_ang": -66.0, "nf_knee": 16.0,
-        "ff_ang": -58.0, "ff_knee": 14.0,
-        "head_tilt": -12.0, "head_dx": -6.0, "head_dy": -4.0,
+        "body_tilt": -64.0,
+        "body_sx": 0.90, "body_sy": 1.06,
+        "pouch_dy": -2.0, "pouch_sy": 0.85,
+        "tail_base": -22.0, "tail_wave": 28.0,
+        "nh_ang": -76.0, "nh_knee": -36.0,
+        "fh_ang": -66.0, "fh_knee": -30.0,
+        "nf_ang": -50.0, "nf_knee": 24.0,
+        "ff_ang": -42.0, "ff_knee": 20.0,
+        "head_tilt": -18.0, "head_dx": -6.0, "head_dy": -6.0,
     }, canvas_w=560, canvas_h=520)
     wk_img = save_single_pose(wk_raw.transpose(Image.FLIP_LEFT_RIGHT), "wall_kick", max_w=228, max_h=236, align="center")
 
@@ -707,20 +771,12 @@ def generate_cycles(sheet_path: str, out_dir: str, preview_dir: str):
     bite2_hi = draw_hair_tie_clamped(bite2_base, paw_x=paw2_x, paw_y=paw2_y, mouth_x=m2x, mouth_y=m2y + 2.0, stretched=True)
     b2_img = save_single_pose(bite2_hi, "pounce_bite_2", max_w=246, max_h=172, align="bottom", bottom_margin=10)
 
-    # 6. eat_bowl_1 & eat_bowl_2: Nuonuo's iconic Homerunpet Real feeder gobbling posture!
-    #    - Entire body & all four folded legs rest COMPLETELY FLAT on the ground ("整个身子全部趴到地上")!
-    #    - Rounded fluffy rump sits slightly higher behind while her HEAD plunges DEEP DOWN into the bowl
-    #      so top of head & ears are VISIBLY LOWER than her butt ("头的高度比屁股还低")!
-    def add_neck_bridge(img: Image.Image, p_dict: dict):
-        # Smooth white fluffy neck/shoulder fur connecting lowered head seamlessly into torso
-        bridge = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        bd = ImageDraw.Draw(bridge)
-        bd.ellipse([292, 232, 376, 294], fill=(246, 243, 236, 255))
-        # Composite UNDER head by blending with original torso? Easier: re-render with neck fill under head!
-        return img
-
+    # 6. 6-FRAME ULTRA-SMOOTH EATING CYCLE (eat_bowl_1..6, union-stabilized for ZERO body jitter!)
+    #    - Entire body & soft belly pouch lie COMPLETELY FLAT on the ground ("整个身子全部趴到地上")!
+    #    - Head & ears plunge deep into the Homerunpet Real bowl LOWER than her rounded rump ("头的高度比屁股还低")!
+    #    - Expressive focused/closed eating eyes, smooth continuous dip-chomp-crunch-gulp head/cheek/shoulder motion,
+    #      gentle happy tail swish, and subtle crunch sparks right at her nose!
     def render_eat_pose(p_dict: dict):
-        # Render torso+legs+tail first, seal neck fur bridge cleanly, then composite lowered head on top!
         ox, oy = 88.0, 74.0
         canvas_w, canvas_h = 540, 440
         body_dx = p_dict.get("body_dx", 0.0)
@@ -738,7 +794,7 @@ def generate_cycles(sheet_path: str, out_dir: str, preview_dir: str):
                     oy + tcy + lx * math.sin(rad) + ly * math.cos(rad) + body_dy)
 
         canvas = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
-        # Tail low resting behind
+        # Tail resting low & softly swishing behind
         tail_dst = body_pt(parts["tail_pivot"])
         canvas = Image.alpha_composite(canvas, warp_tail_wave(
             parts["tail"], parts["tail_pivot"],
@@ -758,10 +814,15 @@ def generate_cycles(sheet_path: str, out_dir: str, preview_dir: str):
             canvas_w, canvas_h, body_pt((parts["front_pivot"][0] + 22.0, parts["front_pivot"][1] - 5.0 - front_lift_y)),
             joint_x=0.0, joint_y=38.0
         ))
-        # Torso resting flat on floor with gentle rounded butt higher than lowered shoulders
+        # Torso + squished-flat primordial pouch resting directly on floor!
         canvas = Image.alpha_composite(canvas, transform_part(
             parts["torso"], parts["torso_center"], body_tilt, body_sx, body_sy,
             canvas_w, canvas_h, (ox + tcx + body_dx, oy + tcy + body_dy)
+        ))
+        pouch_dst = body_pt(parts["pouch_pivot"])
+        canvas = Image.alpha_composite(canvas, transform_part(
+            parts["pouch"], parts["pouch_pivot"], body_tilt, body_sx * 1.02, body_sy * 0.72,
+            canvas_w, canvas_h, (pouch_dst[0], pouch_dst[1] - 2.0)
         ))
         # Near legs folded flat on floor
         canvas = Image.alpha_composite(canvas, warp_leg_articulated(
@@ -774,57 +835,89 @@ def generate_cycles(sheet_path: str, out_dir: str, preview_dir: str):
             canvas_w, canvas_h, body_pt((parts["front_pivot"][0], parts["front_pivot"][1] - front_lift_y)),
             joint_x=0.0, joint_y=38.0
         ))
-        # Seamless white fur neck bridge between shoulder & buried head (no stray inner ink lines!)
+        # Smooth rounded fluffy white fur bridge seamlessly covering the torso shoulder crease!
         hd = body_pt(parts["head_pivot"])
         hd = (hd[0] + p_dict.get("head_dx", 0.0), hd[1] + p_dict.get("head_dy", 0.0))
+        sh = body_pt((202.0, 96.0))
         neck = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
         nd = ImageDraw.Draw(neck)
-        nd.ellipse([hd[0] - 52, hd[1] - 32, hd[0] + 14, hd[1] + 24], fill=(246, 243, 236, 255))
+        nbox = [sh[0] - 24, sh[1] - 6, hd[0] + 18, hd[1] + 30]
+        nd.ellipse(nbox, fill=(246, 243, 236, 255))
+        nd.arc(nbox, start=258, end=336, fill=(64, 52, 46, 255), width=3)
         canvas = Image.alpha_composite(canvas, neck)
-        # Head plunged deep down into the bowl (top of head/ears LOWER than rump!)
+
+        # Blissfully focused closed-eye eating head with smooth cheek chomp squash!
         canvas = Image.alpha_composite(canvas, transform_part(
-            parts["head"], parts["head_pivot"], p_dict["head_tilt"], 0.96, 0.96,
+            parts["head_eat_closed"], parts["head_pivot"],
+            p_dict["head_tilt"],
+            0.96 * p_dict.get("head_sx", 1.0),
+            0.96 * p_dict.get("head_sy", 1.0),
             canvas_w, canvas_h, hd
         ))
+
+        # Crisp tiny golden manga chew-crunch lines popping cleanly ABOVE her lowered head / bowl rim (never on face!)
+        spark_phase = p_dict.get("spark_phase", 0)
+        if spark_phase > 0:
+            sp = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+            sd = ImageDraw.Draw(sp)
+            # Clean open air above-right of her bowed ears/snout
+            ax = hd[0] + 52
+            ay = hd[1] - 46
+            rays = [(-14, -6, -24, -14), (2, -12, 4, -24), (18, -6, 28, -14)] if spark_phase == 1 else \
+                   [(-18, -10, -30, -20), (2, -16, 5, -30), (22, -10, 34, -20)]
+            for x0, y0, x1, y1 in rays:
+                sd.line([(ax + x0, ay + y0), (ax + x1, ay + y1)], fill=(58, 45, 39, 220), width=5)
+                sd.line([(ax + x0, ay + y0), (ax + x1, ay + y1)], fill=(255, 224, 118, 255), width=2)
+            canvas = Image.alpha_composite(canvas, sp)
         return canvas
 
-    eat1_params = {
-        "body_dx": 0.0, "body_dy": 38.0,
-        "body_tilt": 1.0,
-        "body_sx": 1.08, "body_sy": 0.90,
-        "hind_lift_y": 32.0, "front_lift_y": 38.0,
-        "tail_base": -84.0, "tail_wave": 6.0,
-        "nh_ang": -24.0, "nh_knee": -46.0,
-        "fh_ang": -14.0, "fh_knee": -40.0,
-        "nf_ang": 30.0, "nf_knee": -62.0,
-        "ff_ang": 36.0, "ff_knee": -56.0,
-        "head_tilt": 48.0, "head_dx": 14.0, "head_dy": 34.0,
-    }
-    e1_img = save_single_pose(render_eat_pose(eat1_params), "eat_bowl_1", max_w=248, max_h=150, align="bottom", bottom_margin=10)
+    eat_frames_hi = []
+    n_eat = 6
+    for i in range(n_eat):
+        ph = (i / float(n_eat)) * 2.0 * math.pi
+        dip = math.sin(ph)          # +1 deepest plunge chomp, -1 slight crunch lift
+        crunch = math.cos(ph * 2.0) # lively double-beat jaw/cheek chew pulse!
+        eat_p = {
+            "body_dx": 0.0,
+            "body_dy": 38.0 + dip * 1.4,
+            "body_tilt": 1.0 + dip * 1.0,
+            "body_sx": 1.07 + crunch * 0.015,
+            "body_sy": 0.90 - crunch * 0.015,
+            "hind_lift_y": 32.0,
+            "front_lift_y": 38.0,
+            "tail_base": -80.0 + math.sin(ph - 0.5) * 10.0,
+            "tail_wave": math.cos(ph) * 16.0,
+            "nh_ang": -24.0, "nh_knee": -46.0,
+            "fh_ang": -14.0, "fh_knee": -40.0,
+            "nf_ang": 30.0, "nf_knee": -62.0,
+            "ff_ang": 36.0, "ff_knee": -56.0,
+            "head_tilt": 45.0 + dip * 5.5,
+            "head_dx": 13.0 + dip * 2.5,
+            "head_dy": 33.0 + dip * 4.5,
+            "head_sx": 1.0 + max(0.0, crunch) * 0.042,
+            "head_sy": 1.0 - max(0.0, crunch) * 0.036,
+            "spark_phase": 1 if i == 2 else (2 if i == 3 else 0),
+        }
+        eat_frames_hi.append(render_eat_pose(eat_p))
 
-    eat2_params = {
-        "body_dx": 0.0, "body_dy": 38.0,
-        "body_tilt": 0.5,
-        "body_sx": 1.07, "body_sy": 0.91,
-        "hind_lift_y": 32.0, "front_lift_y": 38.0,
-        "tail_base": -74.0, "tail_wave": -10.0,
-        "nh_ang": -24.0, "nh_knee": -46.0,
-        "fh_ang": -14.0, "fh_knee": -40.0,
-        "nf_ang": 30.0, "nf_knee": -62.0,
-        "ff_ang": 36.0, "ff_knee": -56.0,
-        "head_tilt": 40.0, "head_dx": 12.0, "head_dy": 28.0,
-    }
-    e2_img = save_single_pose(render_eat_pose(eat2_params), "eat_bowl_2", max_w=248, max_h=150, align="bottom", bottom_margin=10)
+    e_imgs = save_cycle(eat_frames_hi, "eat_bowl", canvas_size=256, bottom_margin=10)
 
     # Optional visual verification strips when preview_dir is provided
     if preview_dir:
         os.makedirs(preview_dir, exist_ok=True)
         sig_cell = 230
-        sig_strip = Image.new("RGB", (7 * sig_cell, sig_cell), (38, 44, 54))
-        for i, im in enumerate([wk_img, sd_img, st_img, b1_img, b2_img, e1_img, e2_img]):
+        sig_strip = Image.new("RGB", (6 * sig_cell, sig_cell), (38, 44, 54))
+        for i, im in enumerate([wk_img, sd_img, st_img, b1_img, b2_img, e_imgs[2]]):
             sm = im.resize((210, 210), Image.LANCZOS)
             sig_strip.paste(sm, (i * sig_cell + 10, 10), sm)
         sig_strip.save(os.path.join(preview_dir, "rigged_signature.png"), "PNG")
+
+        eat_strip = Image.new("RGB", (6 * 220, 220), (38, 44, 54))
+        for i, im in enumerate(e_imgs):
+            sm = im.resize((204, 204), Image.LANCZOS)
+            eat_strip.paste(sm, (i * 220 + 8, 8), sm)
+            ImageDraw.Draw(eat_strip).text((i * 220 + 8, 6), f"eat_{i+1}", fill=(255, 255, 0))
+        eat_strip.save(os.path.join(preview_dir, "verify_eat_6frames.png"), "PNG")
 
         cell = 200
         strip = Image.new("RGB", (6 * cell, 4 * cell), (38, 44, 54))

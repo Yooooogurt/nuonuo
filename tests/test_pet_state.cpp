@@ -21,6 +21,8 @@ static void TestHollowKnightWallKickAndSkidDrift() {
 
     bool saw_approach_leap = false;
     bool saw_wall_cling = false;
+    int max_cling_run = 0;
+    int cur_cling_run = 0;
     bool saw_wall_launch = false;
     bool saw_skid_drift = false;
     double drift_slide_px = 0.0;
@@ -33,8 +35,12 @@ static void TestHollowKnightWallKickAndSkidDrift() {
         if (st == PetState::WallApproachLeap) saw_approach_leap = true;
         if (st == PetState::WallKickCling) {
             saw_wall_cling = true;
+            ++cur_cling_run;
+            if (cur_cling_run > max_cling_run) max_cling_run = cur_cling_run;
             assert(snap.sprite == SpriteId::WallKick);
             assert(snap.x == 0 || snap.x == 1920 - 160); // Clinging right onto screen edge!
+        } else {
+            cur_cling_run = 0;
         }
         if (st == PetState::WallKickLaunch) {
             assert(saw_wall_cling);
@@ -51,8 +57,9 @@ static void TestHollowKnightWallKickAndSkidDrift() {
         }
     }
     assert(saw_approach_leap && saw_wall_cling && saw_wall_launch && saw_skid_drift);
+    assert(max_cling_run <= 5); // Ultra-snappy spring wall-kick (<=80ms, zero sticky stall!)
     assert(drift_slide_px > 200.0); // Long, sleek low-belly drift across the floor!
-    std::cout << "[PASS] TestHollowKnightWallKickAndSkidDrift (drift slide=" << drift_slide_px << " px)\n";
+    std::cout << "[PASS] TestHollowKnightWallKickAndSkidDrift (cling=" << max_cling_run << " ticks, drift slide=" << drift_slide_px << " px)\n";
 }
 
 static void TestHairTieFetchThrowChaseBiteAndReturn() {
@@ -247,7 +254,7 @@ static void TestHomerunFeederUrgentInterruptAndEat() {
 
     bool saw_rush = false;
     bool saw_eat = false;
-    bool saw_eat_bowl_sprites = false;
+    std::set<int> eat_frames_seen;
     bool saw_bowl_half = false;
     bool saw_finished_empty = false;
 
@@ -260,8 +267,8 @@ static void TestHomerunFeederUrgentInterruptAndEat() {
         if (st == PetState::EatFromFeeder) {
             assert(saw_rush);
             saw_eat = true;
-            if (snap.sprite == SpriteId::EatBowl1 || snap.sprite == SpriteId::EatBowl2) {
-                saw_eat_bowl_sprites = true;
+            if (snap.sprite >= SpriteId::EatBowl1 && snap.sprite <= SpriteId::EatBowl6) {
+                eat_frames_seen.insert(static_cast<int>(snap.sprite));
             }
             if (f.sprite == FeederSpriteId::Half) saw_bowl_half = true;
         }
@@ -271,7 +278,7 @@ static void TestHomerunFeederUrgentInterruptAndEat() {
             break;
         }
     }
-    assert(saw_rush && saw_eat && saw_eat_bowl_sprites && saw_bowl_half && saw_finished_empty);
+    assert(saw_rush && saw_eat && eat_frames_seen.size() == 6 && saw_bowl_half && saw_finished_empty);
 
     // Also verify EndlessParkour is IMMEDIATELY interrupted when Homerunpet Real dispenses!
     engine.SetEndlessParkour(true);

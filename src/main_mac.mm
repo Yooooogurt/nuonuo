@@ -44,7 +44,7 @@ uint32_t MakeHighEntropySeed() {
 
 float SpriteHeadTopRatio(nuonuo::SpriteId id) {
     if (id == nuonuo::SpriteId::FlopSleep) return 0.42f;
-    if (id == nuonuo::SpriteId::EatBowl1 || id == nuonuo::SpriteId::EatBowl2) return 0.42f;
+    if (id >= nuonuo::SpriteId::EatBowl1 && id <= nuonuo::SpriteId::EatBowl6) return 0.44f;
     if (id == nuonuo::SpriteId::StalkCrouch) return 0.36f;
     if (id == nuonuo::SpriteId::SkidDrift) return 0.36f;
     if (id == nuonuo::SpriteId::PounceBite1 || id == nuonuo::SpriteId::PounceBite2) return 0.36f;
@@ -404,8 +404,8 @@ NSString* ResolveQuotesEditablePath() {
         "stalk_crouch.png",
         "pounce_bite_1.png",
         "pounce_bite_2.png",
-        "eat_bowl_1.png",
-        "eat_bowl_2.png",
+        "eat_bowl_1.png", "eat_bowl_2.png", "eat_bowl_3.png",
+        "eat_bowl_4.png", "eat_bowl_5.png", "eat_bowl_6.png",
         "talk_absurd.png",
         "grabbed_dangle.png",
         "nibble_chaos.png",
@@ -496,20 +496,20 @@ NSString* ResolveQuotesEditablePath() {
 
     CGContextRestoreGState(ctx);
 
-    // Lightweight manga VFX (Hollow-Knight wall-kick burst / Skid-Drift dust puffs!)
+    // Lightweight manga VFX (Explosive Hollow-Knight wall-kick burst + speed streaks / Skid-Drift dust!)
     if (snapshot_.effect == nuonuo::EffectKind::WallKickBurst) {
         float p = std::max(0.0f, std::min(1.0f, snapshot_.effect_phase));
-        CGFloat alpha = (1.0f - p) * (235.0 / 255.0);
+        CGFloat alpha = (1.0f - p) * (245.0 / 255.0);
         if (alpha > 0.03) {
-            CGFloat wx = snapshot_.facing_right ? (sz * 0.07) : (sz * 0.93);
-            CGFloat wy = sz * 0.54;
+            CGFloat wx = snapshot_.facing_right ? (sz * 0.06) : (sz * 0.94);
+            CGFloat wy = sz * 0.56;
             CGFloat dir = snapshot_.facing_right ? 1.0 : -1.0;
-            CGFloat r0 = sz * (0.04 + p * 0.08);
-            CGFloat r1 = sz * (0.14 + p * 0.16);
+            CGFloat r0 = sz * (0.03 + p * 0.11);
+            CGFloat r1 = sz * (0.19 + p * 0.24);
 
             CGContextSaveGState(ctx);
             CGContextSetLineCap(ctx, kCGLineCapRound);
-            const CGFloat angles[3] = {-0.62, 0.0, 0.62};
+            const CGFloat angles[5] = {-0.80, -0.38, 0.0, 0.38, 0.80};
             for (CGFloat a : angles) {
                 CGFloat x0 = wx + dir * std::cos(a) * r0;
                 CGFloat y0 = wy + std::sin(a) * r0;
@@ -517,14 +517,14 @@ NSString* ResolveQuotesEditablePath() {
                 CGFloat y1 = wy + std::sin(a) * r1;
 
                 CGContextSetRGBStrokeColor(ctx, 58.0 / 255.0, 45.0 / 255.0, 39.0 / 255.0, alpha);
-                CGContextSetLineWidth(ctx, std::max<CGFloat>(3.0, sz * 0.022));
+                CGContextSetLineWidth(ctx, std::max<CGFloat>(3.2, sz * 0.024));
                 CGContextBeginPath(ctx);
                 CGContextMoveToPoint(ctx, x0, y0);
                 CGContextAddLineToPoint(ctx, x1, y1);
                 CGContextStrokePath(ctx);
 
-                CGContextSetRGBStrokeColor(ctx, 1.0, 252.0 / 255.0, 240.0 / 255.0, alpha);
-                CGContextSetLineWidth(ctx, std::max<CGFloat>(1.6, sz * 0.011));
+                CGContextSetRGBStrokeColor(ctx, 1.0, 250.0 / 255.0, 224.0 / 255.0, alpha);
+                CGContextSetLineWidth(ctx, std::max<CGFloat>(1.8, sz * 0.012));
                 CGContextBeginPath(ctx);
                 CGContextMoveToPoint(ctx, x0, y0);
                 CGContextAddLineToPoint(ctx, x1, y1);

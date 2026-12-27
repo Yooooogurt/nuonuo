@@ -103,7 +103,7 @@ float QueryWindowDpiScale(HWND hwnd) {
 
 float SpriteHeadTopRatio(nuonuo::SpriteId id) {
     if (id == nuonuo::SpriteId::FlopSleep) return 0.42f;
-    if (id == nuonuo::SpriteId::EatBowl1 || id == nuonuo::SpriteId::EatBowl2) return 0.42f;
+    if (id >= nuonuo::SpriteId::EatBowl1 && id <= nuonuo::SpriteId::EatBowl6) return 0.44f;
     if (id == nuonuo::SpriteId::StalkCrouch) return 0.36f;
     if (id == nuonuo::SpriteId::NibbleChaos) return 0.34f;
     if (id == nuonuo::SpriteId::PounceBite1 || id == nuonuo::SpriteId::PounceBite2) return 0.36f;
@@ -224,8 +224,8 @@ public:
             L"stalk_crouch.png",
             L"pounce_bite_1.png",
             L"pounce_bite_2.png",
-            L"eat_bowl_1.png",
-            L"eat_bowl_2.png",
+            L"eat_bowl_1.png", L"eat_bowl_2.png", L"eat_bowl_3.png",
+            L"eat_bowl_4.png", L"eat_bowl_5.png", L"eat_bowl_6.png",
             L"talk_absurd.png",
             L"grabbed_dangle.png",
             L"nibble_chaos.png",
@@ -374,26 +374,26 @@ public:
 
         g.Restore(saved);
 
-        // Draw lightweight manga VFX (Hollow-Knight wall-kick burst / Skid-Drift dust puffs!)
+        // Draw lightweight manga VFX (Explosive Hollow-Knight wall-kick burst + speed streaks / Skid-Drift dust!)
         if (snap.effect == nuonuo::EffectKind::WallKickBurst) {
             float p = std::max(0.0f, std::min(1.0f, snap.effect_phase));
-            int alpha = static_cast<int>((1.0f - p) * 235.0f);
+            int alpha = static_cast<int>((1.0f - p) * 245.0f);
             if (alpha > 8) {
-                // Burst sits right at the wall side (left edge if launching right, right edge if launching left)
-                float wx = snap.facing_right ? (sz * 0.07f) : (sz * 0.93f);
-                float wy = sz * 0.54f;
+                // Burst sits right at the wall kick-off side with expanding shockwave + crisp speed streaks!
+                float wx = snap.facing_right ? (sz * 0.06f) : (sz * 0.94f);
+                float wy = sz * 0.56f;
                 float dir = snap.facing_right ? 1.0f : -1.0f;
-                float r0 = sz * (0.04f + p * 0.08f);
-                float r1 = sz * (0.14f + p * 0.16f);
+                float r0 = sz * (0.03f + p * 0.11f);
+                float r1 = sz * (0.19f + p * 0.24f);
 
-                Gdiplus::Pen outer_pen(Gdiplus::Color(static_cast<BYTE>(alpha), 58, 45, 39), std::max(3.0f, sz * 0.022f));
-                Gdiplus::Pen inner_pen(Gdiplus::Color(static_cast<BYTE>(alpha), 255, 252, 240), std::max(1.6f, sz * 0.011f));
+                Gdiplus::Pen outer_pen(Gdiplus::Color(static_cast<BYTE>(alpha), 58, 45, 39), std::max(3.2f, sz * 0.024f));
+                Gdiplus::Pen inner_pen(Gdiplus::Color(static_cast<BYTE>(alpha), 255, 250, 224), std::max(1.8f, sz * 0.012f));
                 outer_pen.SetStartCap(Gdiplus::LineCapRound);
                 outer_pen.SetEndCap(Gdiplus::LineCapRound);
                 inner_pen.SetStartCap(Gdiplus::LineCapRound);
                 inner_pen.SetEndCap(Gdiplus::LineCapRound);
 
-                const float angles[3] = {-0.62f, 0.0f, 0.62f};
+                const float angles[5] = {-0.80f, -0.38f, 0.0f, 0.38f, 0.80f};
                 for (float a : angles) {
                     float x0 = wx + dir * std::cos(a) * r0;
                     float y0 = wy + std::sin(a) * r0;

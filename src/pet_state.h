@@ -24,8 +24,7 @@ enum class SpriteId {
     StalkCrouch,
     PounceBite1,
     PounceBite2,
-    EatBowl1,
-    EatBowl2,
+    EatBowl1, EatBowl2, EatBowl3, EatBowl4, EatBowl5, EatBowl6,
     TalkAbsurd,
     GrabbedDangle,
     NibbleChaos,
@@ -1460,10 +1459,10 @@ private:
 
     void LaunchParkourSprint() {
         double sf = SizeFactor();
-        max_speed_px_ = RandRange(430.0, 540.0) * sf;
-        current_speed_px_ = max_speed_px_ * 0.72;
+        max_speed_px_ = RandRange(520.0, 620.0) * sf;
+        current_speed_px_ = max_speed_px_ * 0.80;
         EnterState(PetState::Zoomies, 9.0);
-        TriggerSquash(0.90f, 1.12f, 0.20);
+        TriggerSquash(0.90f, 1.12f, 0.18);
     }
 
     void BeginSkidDrift(double initial_vx) {
@@ -2008,18 +2007,18 @@ private:
             current_speed_px_ = std::min(max_speed_px_, current_speed_px_ + accel * dt);
         }
 
-        // Case 1: Charging at the screen wall -> leap UP onto the wall when approaching!
+        // Case 1: Charging at the screen wall -> explosive steep leap UP onto the wall!
         if (parkour_charging_wall_) {
             double wall_x = wall_is_left_ ? static_cast<double>(area_.left)
                                           : static_cast<double>(area_.right - pet_size_);
             double dist_to_wall = std::abs(x_ - wall_x);
-            if (dist_to_wall <= 135.0 * sf) {
-                // Jump diagonally UP toward the wall so Nuonuo plants her paws high on the wall!
-                vx_ = (wall_is_left_ ? -1.0 : 1.0) * std::max(current_speed_px_, 440.0 * sf);
-                vy_ = -460.0 * sf;
+            if (dist_to_wall <= 165.0 * sf) {
+                // Fast diagonal leap into wall so Nuonuo strikes high with crisp speed!
+                vx_ = (wall_is_left_ ? -1.0 : 1.0) * std::max(current_speed_px_ * 1.12, 560.0 * sf);
+                vy_ = -560.0 * sf;
                 facing_right_ = !wall_is_left_;
-                EnterState(PetState::WallApproachLeap, 1.5, false);
-                TriggerSquash(0.88f, 1.14f, 0.16);
+                EnterState(PetState::WallApproachLeap, 1.2, false);
+                TriggerSquash(0.86f, 1.16f, 0.14);
                 return;
             }
         }
@@ -2054,13 +2053,13 @@ private:
 
     void UpdateWallApproachLeap(double dt) {
         double sf = SizeFactor();
-        double gravity = 1550.0 * sf;
+        double gravity = 1850.0 * sf;
         vy_ += gravity * dt;
         x_ += vx_ * dt;
         y_ += vy_ * dt;
 
         // Smooth airborne pitch tilt following jump arc
-        double pitch = std::atan2(vy_, std::max(120.0, std::abs(vx_))) * (180.0 / kPi) * 0.35;
+        double pitch = std::atan2(vy_, std::max(140.0, std::abs(vx_))) * (180.0 / kPi) * 0.42;
         tilt_deg_ = static_cast<float>(facing_right_ ? pitch : -pitch);
         current_sprite_ = (vy_ < 0.0) ? SpriteId::Run3 : SpriteId::Run5;
 
@@ -2068,7 +2067,7 @@ private:
         double right_wall = static_cast<double>(area_.right - pet_size_);
         if ((wall_is_left_ && x_ <= left_wall + 2.0) || (!wall_is_left_ && x_ >= right_wall - 2.0)) {
             x_ = wall_is_left_ ? left_wall : right_wall;
-            y_ = std::max(static_cast<double>(area_.top + 20), std::min(TaskbarY() - 35.0 * sf, y_));
+            y_ = std::max(static_cast<double>(area_.top + 20), std::min(TaskbarY() - 45.0 * sf, y_));
             EnterWallKickCling();
             return;
         }
@@ -2081,14 +2080,14 @@ private:
     }
 
     void EnterWallKickCling() {
-        // Flip facing AWAY from the wall! (On left wall -> face RIGHT; on right wall -> face LEFT!)
+        // Flip facing AWAY from the wall! Razor-sharp 55ms spring compression (ZERO sticky pause!)
         facing_right_ = wall_is_left_;
         vx_ = 0.0;
         vy_ = 0.0;
         tilt_deg_ = 0.0f;
-        EnterState(PetState::WallKickCling, 0.16, false);
-        TriggerEffect(EffectKind::WallKickBurst, 0.24);
-        TriggerSquash(0.84f, 1.15f, 0.16);
+        EnterState(PetState::WallKickCling, 0.055, false);
+        TriggerEffect(EffectKind::WallKickBurst, 0.28);
+        TriggerSquash(0.78f, 1.18f, 0.08);
         if (!mute_bubbles_ && bubble_timer_ <= 0.0 && RandRange(0.0, 1.0) < 0.70) {
             std::string line = quotes_.Pick(QuoteCategory::WallKick, rng_, 0.35);
             ShowBubble(line, EstimateBubbleDuration(line));
@@ -2102,29 +2101,30 @@ private:
     }
 
     void ExecuteWallKickLaunch() {
-        // Hollow-Knight diagonal reverse rebound kick OFF the wall!
+        // EXPLOSIVE Hollow-Knight diagonal rebound kick OFF the wall with high speed & aerodynamic stretch!
         double sf = SizeFactor();
         double away_dir = wall_is_left_ ? 1.0 : -1.0;
         facing_right_ = (away_dir > 0.0);
-        vx_ = away_dir * RandRange(520.0, 640.0) * sf;
-        vy_ = -RandRange(420.0, 520.0) * sf;
-        EnterState(PetState::WallKickLaunch, 2.5, false);
-        TriggerSquash(1.16f, 0.86f, 0.20);
+        vx_ = away_dir * RandRange(780.0, 920.0) * sf;
+        vy_ = -RandRange(520.0, 620.0) * sf;
+        EnterState(PetState::WallKickLaunch, 2.2, false);
+        TriggerEffect(EffectKind::WallKickBurst, 0.24);
+        TriggerSquash(1.24f, 0.78f, 0.22);
     }
 
     void UpdateWallKickLaunch(double dt) {
         double sf = SizeFactor();
-        double gravity = 1580.0 * sf;
+        double gravity = 1980.0 * sf;
         vy_ += gravity * dt;
         x_ += vx_ * dt;
         y_ += vy_ * dt;
         ClampPosition();
 
-        // Aerodynamic mid-air arc & stretched flying cat poses!
-        double pitch = std::atan2(vy_, std::max(140.0, std::abs(vx_))) * (180.0 / kPi) * 0.35;
+        // Snappy aerodynamic mid-air arc & stretched flying cat poses!
+        double pitch = std::atan2(vy_, std::max(180.0, std::abs(vx_))) * (180.0 / kPi) * 0.42;
         tilt_deg_ = static_cast<float>(facing_right_ ? pitch : -pitch);
-        if (vy_ < -120.0 * sf) current_sprite_ = SpriteId::Run2;
-        else if (vy_ < 120.0 * sf) current_sprite_ = SpriteId::Run4;
+        if (vy_ < -140.0 * sf) current_sprite_ = SpriteId::Run2;
+        else if (vy_ < 140.0 * sf) current_sprite_ = SpriteId::Run4;
         else current_sprite_ = SpriteId::Run6;
 
         double floor_y = (roam_mode_ == RoamMode::TaskbarOnly)
@@ -2134,14 +2134,13 @@ private:
             y_ = floor_y;
             vy_ = 0.0;
             tilt_deg_ = 0.0f;
-            TriggerSquash(1.16f, 0.82f, 0.24); // Cushioned landing squash!
+            TriggerSquash(1.16f, 0.82f, 0.20); // Cushioned high-speed landing squash!
 
-            // Now blast off sprinting AWAY from the wall!
+            // Carry momentum straight into blazing sprint AWAY from the wall!
             double away_dir = wall_is_left_ ? 1.0 : -1.0;
             if (!endless_parkour_ && wall_kicks_left_ > 0) --wall_kicks_left_;
 
             if (endless_parkour_ || wall_kicks_left_ > 0) {
-                // Keep parkouring! Charge straight across into the OPPOSITE wall!
                 wall_is_left_ = !wall_is_left_;
                 parkour_charging_wall_ = true;
                 skid_after_sprint_ = false;
@@ -2151,7 +2150,6 @@ private:
                     ? TaskbarY()
                     : RandRange(area_.top + 120.0, TaskbarY());
             } else {
-                // Final sprint away from the wall -> leave plenty of runway for a long low-crouch SKID DRIFT!
                 parkour_charging_wall_ = false;
                 skid_after_sprint_ = true;
                 double span = static_cast<double>(std::max(240, (area_.right - pet_size_) - area_.left));
@@ -2163,8 +2161,8 @@ private:
                 target_y_ = (roam_mode_ == RoamMode::TaskbarOnly) ? TaskbarY() : y_;
             }
             facing_right_ = (target_x_ >= x_);
-            max_speed_px_ = RandRange(460.0, 560.0) * sf;
-            current_speed_px_ = std::max(std::abs(vx_), 420.0 * sf);
+            max_speed_px_ = RandRange(540.0, 640.0) * sf;
+            current_speed_px_ = std::max(std::abs(vx_) * 0.80, 520.0 * sf);
             EnterState(PetState::Zoomies, 6.0, false);
         }
     }
@@ -2309,12 +2307,13 @@ private:
         (void)dt;
         hop_offset_y_ = 0;
         facing_right_ = feeder_facing_left_;
-        // Vigorous head-buried gobbling cycle ("把头全部埋到猫粮碗里猛吃")!
-        double cycle = std::fmod(anim_timer_, 0.24) / 0.24;
-        current_sprite_ = (cycle < 0.52) ? SpriteId::EatBowl1 : SpriteId::EatBowl2;
+        // Silky-smooth 6-frame head-buried gobbling cycle (12 FPS continuous munch wave!)
+        double cycle = std::fmod(anim_timer_, 0.50) / 0.50;
+        int frame = static_cast<int>(cycle * 6.0) % 6;
+        current_sprite_ = static_cast<SpriteId>(static_cast<int>(SpriteId::EatBowl1) + frame);
         double munch = std::sin(cycle * 2.0 * kPi);
-        scale_x_ = 1.0f + static_cast<float>(munch * 0.018);
-        scale_y_ = 1.0f - static_cast<float>(munch * 0.022);
+        scale_x_ = 1.0f + static_cast<float>(munch * 0.012);
+        scale_y_ = 1.0f - static_cast<float>(munch * 0.014);
         tilt_deg_ = 0.0f;
 
         // Steadily deplete kibble mound in the Homerunpet Real ceramic bowl as Nuonuo eats!
