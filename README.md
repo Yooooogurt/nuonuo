@@ -1,13 +1,29 @@
 # 糯糯桌宠 (NuonuoPet)
 
-以银点蓝眼英短小白猫**糯糯**为原型的漫画风 Windows 超轻量桌面宠物。  
-纯原生 C++（Win32 分层透明窗口 + GDI+ + DirectWrite/Direct2D 彩色 Emoji 渲染）静态编译，**无 Electron / 无浏览器壳 / 无第三方运行库依赖**，待机 **0% CPU**、常驻内存仅 **~14 MB**。
+以银点蓝眼英短小白猫**糯糯**为原型的漫画风跨平台（**Windows & macOS**）超轻量桌面宠物。  
+核心状态机与物理引擎采用纯便携 C++17，两端均为 100% 原生轻量桌面前端：
+- **Windows**：Win32 分层透明窗口 + GDI+ + DirectWrite/Direct2D 彩色 Emoji，静态链接零第三方 DLL 依赖（待机 **0% CPU**、内存 **~14 MB**）。
+- **macOS**：原生 Objective-C++（Cocoa / CoreGraphics / CoreText + Apple Color Emoji + 顶部菜单栏图标），支持 Apple Silicon (M 系列) 与 Intel，Retina 高分屏原生渲染（待机 **~0% CPU**）。
 
-## 直接下载运行（无需配置环境）
+## 快速开始
 
+### Windows（下载直接运行，无需配置环境）
 1. 点击仓库右上角 `Code` → `Download ZIP`（或 `git clone https://github.com/Yooooogurt/nuonuo.git`）并解压到任意目录（支持中文路径）。
-2. 确保 `NuonuoPet.exe` 与同目录下的 `assets/` 文件夹、`quotes.txt` 在一起。
-3. **直接双击 `NuonuoPet.exe` 即可运行**（支持 Windows 10/11、高分屏 DPI 自适应与多显示器拖拽；个人偏好会自动保存在同目录 `config.ini`）。
+2. 确保 `NuonuoPet.exe` 与同目录下的 `assets/`、`quotes.txt` 在一起。
+3. **直接双击 `NuonuoPet.exe` 即可运行**（支持 Windows 10/11、高分屏 DPI 自适应与多显示器拖拽；个人偏好保存在同目录 `config.ini`）。
+
+### macOS（支持 M1/M2/M3/M4 与 Intel，macOS 11+）
+- **方式 A（推荐，直接下载打包好的通用版 `.app`）**：
+  - 打开仓库顶部的 **Actions** → 最新一次 `Build Windows & macOS` 构建 → 下载 `NuonuoPet-macOS-Universal.zip` 解压后运行 `NuonuoPet.app`（首次打开如提示“无法验证开发者”，右键 `NuonuoPet.app` → 打开 即可）。
+- **方式 B（本机 10 秒原生编译，仅需系统自带 Xcode 命令行工具）**：
+  ```bash
+  git clone https://github.com/Yooooogurt/nuonuo.git
+  cd nuonuo
+  chmod +x build_mac.sh
+  ./build_mac.sh
+  open NuonuoPet.app
+  ```
+  > 如需编译同时支持 Apple Silicon + Intel 的 Universal 通用包，可运行 `./build_mac.sh --universal`。
 
 ## 糯糯招牌动作与互动玩法
 
@@ -21,43 +37,45 @@
    - **讨食撒娇**：先走两步靠近 → 停下来举爪喵你要吃的；点它安抚会触发满足大饼脸，不理它就直接躺倒翻肚皮打滚撒娇，再不理就委屈弯腰大叔坐或躺平睡觉。
    - **巡街沉思 / 犯困打盹**：巡逻慢眨眼盯你 → 弯腰大叔坐；或慢走找位置 → 眯眼打瞌睡 → 0% CPU 深度睡眠。
 4. **彩色 Emoji 抽象话气泡**：
-   - 内置 180+ 条孙笑川 / 丽丽 / 峰哥风格抽象语录（按动作分标签 + 全局 32 条防重复队列 + 高熵随机），支持 DirectWrite 原生彩色 Emoji（如 `🍺`、`🔥`、`🐱` 等）。
-   - 用记事本编辑同目录 `quotes.txt` 后，右键猫身或系统托盘点 **「🔄 重载语录」** 即刻生效。
-
-## 外观与动画细节
-
-- **纯正银点还原**：纯白毛发 + 烟灰鼻梁 + 蓝眼黑眼线 + 无斑纹纯白烟灰尾尖 + 标志性的不笑高冷神态。
-- **真实猫科步态与低负载渲染**：12 帧行走循环 + 12 帧符合真实猫科后腿弯折结构的旋转飞奔循环 + 蹬墙跳 / 低趴漂移 / 低伏潜行 / 低趴撕咬皮筋专属动作；运动时 60 FPS 丝滑渲染，静止与睡觉自动回落至 250 ms 低频轮询（0% CPU）。
+   - 内置 180+ 条孙笑川 / 丽丽 / 峰哥风格抽象语录（按动作分标签 + 全局 32 条防重复队列 + 高熵随机），Windows（DirectWrite）与 macOS（Apple Color Emoji）均原生支持彩色 Emoji（如 `🍺`、`🔥`、`🐱` 等）。
+   - 编辑 `quotes.txt` 后，右键猫身或托盘/菜单栏点 **「🔄 重载语录」** 即刻生效。
 
 ## 控制与右键菜单
 
 - **左键点击猫身**：rua 成大饼脸（连续猛点会触发翻肚皮乱咬反击）；讨食时点击可安抚投喂。
 - **左键拖动猫身**：拎着后颈皮把糯糯拖到桌面或副屏任意位置。
 - **左键双击猫身**：立刻触发跑酷（爬墙跳 + 长距离漂移）。
-- **右键猫身 / 右键右下角系统托盘图标**：
+- **右键猫身 / 右键 Windows 托盘图标 / 点击 macOS 顶部菜单栏图标**：
   - 快捷触发：`💬 来一句抽象话` / `➰ 扔一根皮筋逗糯糯` / `🎯 看糯糯独自伏击捕猎皮筋` / `🍖 触发讨食撒娇剧情` / `⚡ 触发跑酷（爬墙跳+漂移）` / `🧘 大叔坐沉思` / `💤 瘫倒睡大觉`
-  - 跑动模式：`▬ 贴任务栏左右跑`（默认）/ `🖥️ 全屏幕自由瞎跑` / `📍 留在原地` / `🔥 一直跑酷（持续爬墙跳）`
+  - 跑动模式：`▬ 贴任务栏 / 程序坞(Dock)左右跑`（默认）/ `🖥️ 全屏幕自由瞎跑` / `📍 留在原地` / `🔥 一直跑酷（持续爬墙跳）`
   - 常用设置：静音气泡、始终置顶、调整大小（小巧/标准/大只）、编辑/重载 `quotes.txt`、开机自动启动。
 
-## 从源码自行编译
+## 从源码编译
 
-需要 Windows 下的 MinGW-w64 (`g++` + `windres`，C++17)：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1
-```
-
-脚本会自动编译图标资源、运行 `tests/test_pet_state.cpp` 全部单元测试，并静态链接生成零外部 DLL 依赖的 `NuonuoPet.exe`。
+- **Windows**（MinGW-w64 `g++` + `windres`，C++17）：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\build.ps1
+  ```
+- **macOS**（Apple Clang / Xcode Command Line Tools，C++17）：
+  ```bash
+  ./build_mac.sh
+  ```
 
 ## 目录结构
 
 ```text
 .
-├── NuonuoPet.exe      # 预编译好的独立可执行程序（下载即可直接运行）
-├── assets/            # 37 张透明漫画帧素材 + 应用图标
-├── quotes.txt         # 可自由编辑的 UTF-8 抽象话语录库
-├── src/               # Win32 + GDI+ + DirectWrite/Direct2D 原生 C++ 源码
-├── tests/             # 状态机、物理漂移、皮筋捕猎与语录去重单元测试
-├── scripts/           # 素材抠图与 2D 骨骼动画生成脚本
-└── build.ps1          # 一键测试与编译脚本
+├── NuonuoPet.exe            # 预编译好的 Windows 独立可执行程序（零外部 DLL 依赖）
+├── assets/                  # 37 张透明漫画帧素材 + Windows .ico / macOS 图标
+├── quotes.txt               # 可自由编辑的 UTF-8 抽象话语录库
+├── src/
+│   ├── pet_state.h          # 跨平台纯 C++17 猫咪行为剧本、物理与动画引擎
+│   ├── quotes.h             # 跨平台语录解析与全局防重复随机引擎
+│   ├── main.cpp             # Windows 原生 Win32 + GDI+ + DirectWrite/Direct2D 前端
+│   └── main_mac.mm          # macOS 原生 Cocoa + CoreGraphics + CoreText 前端
+├── tests/                   # 状态机、漂移物理、皮筋捕猎与语录去重单元测试
+├── scripts/                 # 素材抠图与 2D 骨骼动画生成脚本
+├── build.ps1                # Windows 一键测试与静态编译脚本
+├── build_mac.sh             # macOS 一键测试与 .app 打包脚本
+└── .github/workflows/       # GitHub Actions 自动构建 Windows + macOS 通用包
 ```

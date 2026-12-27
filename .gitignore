@@ -3,6 +3,9 @@
 
 # Build intermediates
 build/
+NuonuoPet.app/
+dist_mac/
+dist_win/
 *.o
 *.obj
 *.res

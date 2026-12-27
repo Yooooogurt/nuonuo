@@ -1,0 +1,61 @@
+name: Build Windows & macOS
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Universal macOS app & run tests
+        run: |
+          chmod +x build_mac.sh
+          ./build_mac.sh --universal
+          file NuonuoPet.app/Contents/MacOS/NuonuoPet
+
+      - name: Package macOS Universal ZIP
+        run: |
+          mkdir -p dist_mac
+          cp -R NuonuoPet.app dist_mac/
+          cp quotes.txt dist_mac/
+          ditto -c -k --sequesterRsrc --keepParent dist_mac NuonuoPet-macOS-Universal.zip
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NuonuoPet-macOS-Universal
+          path: NuonuoPet-macOS-Universal.zip
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Windows static exe & run tests
+        shell: pwsh
+        run: |
+          .\build.ps1
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist_win | Out-Null
+          Copy-Item NuonuoPet.exe dist_win\
+          Copy-Item quotes.txt dist_win\
+          Copy-Item assets dist_win\ -Recurse
+          Compress-Archive -Path dist_win\* -DestinationPath NuonuoPet-Windows-x64.zip -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NuonuoPet-Windows-x64
+          path: NuonuoPet-Windows-x64.zip
