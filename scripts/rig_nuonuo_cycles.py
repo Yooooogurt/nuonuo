@@ -146,29 +146,60 @@ def build_parts(base: Image.Image):
     orig_torso_img = Image.fromarray(np.clip(torso_arr, 0, 255).astype(np.uint8), mode="RGBA")
     torso_img = Image.alpha_composite(torso_img, orig_torso_img)
 
+    # Keep clean trim ink outline along the front-mid belly (x=130..240) so front/mid belly stays flat & trim!
     ink_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     idraw = ImageDraw.Draw(ink_layer)
     idraw.arc([44, 86, 280, 207], start=16, end=156, fill=(64, 52, 46, 255), width=3)
     ink_arr = np.asarray(ink_layer, dtype=np.float32)
-    chest_vis = np.clip((xx - 196.0) / 16.0, 0.0, 1.0)
-    ink_mask = chest_vis * np.clip((yy - 162.0) / 14.0, 0.0, 1.0)
+    belly_vis = np.clip((xx - 128.0) / 14.0, 0.0, 1.0) * np.clip((192.0 - xx) / 14.0, 0.0, 1.0)
+    chest_vis = np.clip((xx - 232.0) / 14.0, 0.0, 1.0)
+    ink_mask = np.clip(belly_vis + chest_vis, 0.0, 1.0) * np.clip((yy - 162.0) / 14.0, 0.0, 1.0)
     ink_arr[:, :, 3] *= ink_mask
     torso_img = Image.alpha_composite(torso_img, Image.fromarray(np.clip(ink_arr, 0, 255).astype(np.uint8), mode="RGBA"))
 
-    # Sculpted hanging feline primordial pouch (小肚腩) drooping softly below lower belly (x=82..204, y=182..222)!
-    # Drawn as its own soft sub-layer so it seamlessly blends into torso fur AND sways gently with gait inertia!
-    pouch_img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    pd = ImageDraw.Draw(pouch_img)
-    # Soft white fluffy belly pouch fill (slightly fuller toward rear belly, authentic cat primordial pouch!)
-    pd.ellipse([76, 176, 206, 222], fill=(246, 243, 236, 255))
-    # Subtle soft underside shadow giving plump 3D volume
-    pd.arc([82, 182, 200, 220], start=18, end=162, fill=(224, 218, 210, 210), width=7)
-    # Crisp comic dark-brown ink outline along the drooping underside curve
-    pd.arc([76, 176, 206, 222], start=12, end=166, fill=(64, 52, 46, 255), width=3)
-    # Softly feather top edge (y < 194) so it melts invisibly into the white belly fur!
+    # Anatomically accurate feline PRIMORDIAL POUCH (原始袋):
+    # Strictly a loose, soft drooping skin fold at the REAR lower abdomen right IN FRONT OF the hind thigh (x=64..136)!
+    # Front chest & mid-belly (x>136) remain completely trim & flat; the pouch drops into an asymmetric teardrop/flap
+    # peaking around x=92 (y=221) right before the hind leg, then tucks back up into the thigh flank!
+    def cubic_bezier(p0, p1, p2, p3, n=24):
+        pts = []
+        for k in range(n + 1):
+            t = k / float(n)
+            u = 1.0 - t
+            x = (u**3)*p0[0] + 3*(u**2)*t*p1[0] + 3*u*(t**2)*p2[0] + (t**3)*p3[0]
+            y = (u**3)*p0[1] + 3*(u**2)*t*p1[1] + 3*u*(t**2)*p2[1] + (t**3)*p3[1]
+            pts.append((x, y))
+        return pts
+
+    # Bottom contour sweeping smoothly from flat mid-belly (136,204) -> drooping pocket (92,221) -> rear thigh tuck (64,200)
+    pouch_bot = (
+        cubic_bezier((138.0, 203.0), (122.0, 206.0), (110.0, 222.0), (92.0, 221.0), 18)[:-1]
+        + cubic_bezier((92.0, 221.0), (76.0, 220.0), (68.0, 210.0), (62.0, 196.0), 14)
+    )
+    # Closed polygon seamlessly tucked high inside the lower flank fur (y=184)
+    pouch_poly = pouch_bot + [(64.0, 184.0), (138.0, 184.0)]
+
+    # Supersample 4x for razor-sharp smooth hand-inked skin fold curve
+    S_p = 4
+    p_hi = Image.new("RGBA", (w * S_p, h * S_p), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(p_hi)
+    pd.polygon([(px * S_p, py * S_p) for px, py in pouch_poly], fill=(246, 243, 236, 255))
+
+    # Subtle soft warm-gray skin-fold drape shading inside the hanging flap (gives loose-skin feel, NOT bloated!)
+    fold_shade = cubic_bezier((126.0, 205.0), (108.0, 217.0), (84.0, 217.0), (70.0, 204.0), 18)
+    pd.line([(px * S_p, py * S_p) for px, py in fold_shade], fill=(224, 218, 211, 225), width=6 * S_p, joint="curve")
+    # Delicate soft flank fold crease right where loose skin drapes forward from hind thigh
+    crease = cubic_bezier((112.0, 200.0), (96.0, 206.0), (82.0, 204.0), (72.0, 196.0), 12)
+    pd.line([(px * S_p, py * S_p) for px, py in crease], fill=(192, 184, 176, 115), width=2 * S_p, joint="curve")
+
+    # Crisp dark-brown comic ink outline along the drooping flap underside
+    pd.line([(px * S_p, py * S_p) for px, py in pouch_bot], fill=(64, 52, 46, 255), width=3 * S_p, joint="curve")
+
+    pouch_img = p_hi.resize((w, h), Image.LANCZOS)
+    # Feather ONLY the upper flank transition (y=180..192) so opaque fur cleanly covers the old flat belly line at y=204!
     p_arr = np.asarray(pouch_img, dtype=np.float32)
-    top_f = np.clip((yy - 178.0) / 14.0, 0.0, 1.0)
-    p_arr[:, :, 3] *= np.where(yy < 194.0, top_f, 1.0)
+    top_f = np.clip((yy - 180.0) / 10.0, 0.0, 1.0)
+    p_arr[:, :, 3] *= np.where(yy < 191.0, top_f, 1.0)
     pouch_img = Image.fromarray(np.clip(p_arr, 0, 255).astype(np.uint8), mode="RGBA")
 
     def shade_far(img: Image.Image, factor=0.90) -> Image.Image:
@@ -193,7 +224,7 @@ def build_parts(base: Image.Image):
         "torso": torso_img,
         "torso_center": (172.0, 150.0),
         "pouch": pouch_img,
-        "pouch_pivot": (138.0, 198.0),
+        "pouch_pivot": (96.0, 200.0),
         "head": head_img,
         "head_eat_half": head_eat_half,
         "head_eat_closed": head_eat_closed,
@@ -509,8 +540,9 @@ def generate_cycles(sheet_path: str, out_dir: str, preview_dir: str):
             "body_tilt": math.sin(ph) * 1.8,
             "body_sx": 1.0,
             "body_sy": 1.0,
-            "pouch_dy": math.sin(ph * 2.0 - 0.7) * 2.2,
-            "pouch_tilt": math.sin(ph - 0.5) * 2.4,
+            "pouch_dx": math.sin(ph - 0.5) * 2.2,
+            "pouch_dy": math.sin(ph * 2.0 - 0.7) * 1.8,
+            "pouch_tilt": math.sin(ph - 0.6) * 4.5,
             "tail_base": -12.0 + math.sin(ph - 0.4) * 14.0,
             "tail_wave": math.sin(ph - 1.3) * 18.0,
             "nh_ang": nh_ang, "nh_knee": nh_knee,
@@ -551,8 +583,11 @@ def generate_cycles(sheet_path: str, out_dir: str, preview_dir: str):
             "body_tilt": -vel * 7.5,
             "body_sx": 1.0 + stretch * 0.10,
             "body_sy": 1.0 - stretch * 0.06,
-            "pouch_dy": -math.sin(ph - 0.6) * 4.2,
-            "pouch_sy": 1.0 - stretch * 0.10,
+            # Authentic feline gusset physics: primordial pouch pulls TAUT/FLAT when hind legs stretch back (stretch > 0),
+            # and hangs/bunches loosely in front of hind thigh when coiled (stretch < 0)!
+            "pouch_dy": -max(0.0, stretch) * 5.0 + max(0.0, -stretch) * 2.5,
+            "pouch_sy": 1.0 - max(0.0, stretch) * 0.45,
+            "pouch_tilt": -stretch * 8.0,
             "tail_base": -44.0 + stretch * 14.0,
             "tail_wave": math.sin(ph - 1.0) * 18.0,
             "nh_ang": nh_ang, "nh_knee": nh_knee,
