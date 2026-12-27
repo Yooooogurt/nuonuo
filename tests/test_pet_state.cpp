@@ -227,12 +227,67 @@ static void TestQuoteRandomnessAndGlobalDedup() {
     std::cout << "[PASS] TestQuoteRandomnessAndGlobalDedup (wide+utf8 Chinese path loaded=" << loaded << ", 75/75 Any unique, 30/30 mixed unique, 20/20 same-cat unique)\n";
 }
 
+static void TestHomerunFeederUrgentInterruptAndEat() {
+    PetEngine engine(2026);
+    engine.SetWorkArea({0, 0, 1920, 1040});
+    engine.SetPetSize(160);
+    engine.SetRoamMode(RoamMode::TaskbarOnly);
+    engine.InitSpawn();
+
+    // Put Nuonuo into deep sleep far on the left side while feeder sits on the right!
+    engine.SetPosition(80, 1040 - 160);
+    engine.TriggerSleep();
+    assert(engine.State() == PetState::FlopSleep);
+
+    // Trigger Homerunpet Real dispense -> MUST interrupt sleep immediately!
+    engine.TriggerFeederDispense();
+    assert(engine.Story() == BehaviorStory::FeederRush);
+    assert(engine.Feeder().visible);
+    assert(engine.Feeder().sprite == FeederSpriteId::Dispense1 || engine.Feeder().sprite == FeederSpriteId::Dispense2);
+
+    bool saw_rush = false;
+    bool saw_eat = false;
+    bool saw_eat_bowl_sprites = false;
+    bool saw_bowl_half = false;
+    bool saw_finished_empty = false;
+
+    for (int i = 0; i < 1200; ++i) {
+        engine.Update(0.016);
+        auto st = engine.State();
+        auto snap = engine.Snapshot();
+        auto f = engine.Feeder();
+        if (st == PetState::RushToFeeder) saw_rush = true;
+        if (st == PetState::EatFromFeeder) {
+            assert(saw_rush);
+            saw_eat = true;
+            if (snap.sprite == SpriteId::EatBowl1 || snap.sprite == SpriteId::EatBowl2) {
+                saw_eat_bowl_sprites = true;
+            }
+            if (f.sprite == FeederSpriteId::Half) saw_bowl_half = true;
+        }
+        if (saw_eat && st != PetState::EatFromFeeder) {
+            assert(f.sprite == FeederSpriteId::Empty);
+            saw_finished_empty = true;
+            break;
+        }
+    }
+    assert(saw_rush && saw_eat && saw_eat_bowl_sprites && saw_bowl_half && saw_finished_empty);
+
+    // Also verify EndlessParkour is IMMEDIATELY interrupted when Homerunpet Real dispenses!
+    engine.SetEndlessParkour(true);
+    engine.Update(0.5);
+    engine.TriggerFeederDispense();
+    assert(engine.Story() == BehaviorStory::FeederRush);
+    std::cout << "[PASS] TestHomerunFeederUrgentInterruptAndEat\n";
+}
+
 int main() {
     TestHollowKnightWallKickAndSkidDrift();
     TestHairTieFetchThrowChaseBiteAndReturn();
     TestHairTieIgnoredTransitionsToSoloAmbushHunt();
     TestBeggingStoryAndLowCpuIdle();
     TestQuoteRandomnessAndGlobalDedup();
+    TestHomerunFeederUrgentInterruptAndEat();
     std::cout << "ALL TESTS PASSED!\n";
     return 0;
 }

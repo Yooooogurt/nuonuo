@@ -38,6 +38,7 @@ constexpr UINT_PTR TIMER_TICK = 1;
 constexpr wchar_t kPetClassName[] = L"NuonuoDesktopPetWindowClass";
 constexpr wchar_t kBubbleClassName[] = L"NuonuoDesktopPetBubbleClass";
 constexpr wchar_t kHairTieClassName[] = L"NuonuoDesktopPetHairTieClass";
+constexpr wchar_t kFeederClassName[] = L"NuonuoDesktopPetFeederClass";
 constexpr wchar_t kMutexName[] = L"Local\\NuonuoDesktopPet_SingleInstance_v1";
 constexpr wchar_t kAutoStartValueName[] = L"NuonuoDesktopPet";
 constexpr wchar_t kRunRegKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -102,6 +103,7 @@ float QueryWindowDpiScale(HWND hwnd) {
 
 float SpriteHeadTopRatio(nuonuo::SpriteId id) {
     if (id == nuonuo::SpriteId::FlopSleep) return 0.42f;
+    if (id == nuonuo::SpriteId::EatBowl1 || id == nuonuo::SpriteId::EatBowl2) return 0.42f;
     if (id == nuonuo::SpriteId::StalkCrouch) return 0.36f;
     if (id == nuonuo::SpriteId::NibbleChaos) return 0.34f;
     if (id == nuonuo::SpriteId::PounceBite1 || id == nuonuo::SpriteId::PounceBite2) return 0.36f;
@@ -222,6 +224,8 @@ public:
             L"stalk_crouch.png",
             L"pounce_bite_1.png",
             L"pounce_bite_2.png",
+            L"eat_bowl_1.png",
+            L"eat_bowl_2.png",
             L"talk_absurd.png",
             L"grabbed_dangle.png",
             L"nibble_chaos.png",
@@ -729,6 +733,257 @@ private:
     }
 };
 
+// Interactive Homerunpet Real (霍曼 Real) automatic cat feeder prop window!
+// Click to dispense kibble immediately; drag horizontally to reposition along taskbar; right-click for menu.
+class FeederWindow {
+public:
+    struct Callbacks {
+        std::function<void()> on_dispense_click;
+        std::function<void()> on_begin_drag;
+        std::function<void(int, int)> on_drag_to;
+        std::function<void()> on_end_drag;
+        std::function<void()> on_right_click;
+    };
+
+    ~FeederWindow() {
+        ClearBaked();
+        if (hwnd_) DestroyWindow(hwnd_);
+        if (mem_dc_) DeleteDC(mem_dc_);
+    }
+
+    HWND Hwnd() const { return hwnd_; }
+
+    bool Create(HINSTANCE hinst, bool topmost, const std::wstring& assets_dir, Callbacks cbs) {
+        assets_dir_ = assets_dir;
+        cbs_ = std::move(cbs);
+        mem_dc_ = CreateCompatibleDC(nullptr);
+
+        DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        if (topmost) ex |= WS_EX_TOPMOST;
+        hwnd_ = CreateWindowExW(
+            ex,
+            kFeederClassName,
+            L"",
+            WS_POPUP,
+            0, 0, 156, 156,
+            nullptr, nullptr, hinst, this);
+        return hwnd_ != nullptr;
+    }
+
+    void SetTopmost(bool topmost, HWND pet_hwnd) {
+        if (!hwnd_) return;
+        HWND after = pet_hwnd ? pet_hwnd : (topmost ? HWND_TOPMOST : HWND_NOTOPMOST);
+        SetWindowPos(hwnd_, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    void Sync(const nuonuo::FeederSnapshot& snap, HWND pet_hwnd) {
+        if (!hwnd_) return;
+        if (!snap.visible) {
+            if (visible_) {
+                ShowWindow(hwnd_, SW_HIDE);
+                visible_ = false;
+            }
+            return;
+        }
+
+        int sz = std::max(72, snap.size);
+        if (sz != baked_size_ || baked_left_[0] == nullptr) {
+            BakeForSize(sz);
+        }
+
+        bool visual_changed = !visible_ || (snap.sprite != last_sprite_) ||
+                              (snap.facing_left != last_facing_left_) || (sz != last_sz_);
+        if (visual_changed) {
+            size_t idx = std::min(static_cast<size_t>(snap.sprite), kCount - 1);
+            HBITMAP hbm = snap.facing_left ? baked_left_[idx] : baked_right_[idx];
+            if (hbm) {
+                HGDIOBJ old = SelectObject(mem_dc_, hbm);
+                POINT pt_dst = {snap.x, snap.y};
+                SIZE wnd_sz = {sz, sz};
+                POINT pt_src = {0, 0};
+                BLENDFUNCTION blend = {};
+                blend.BlendOp = AC_SRC_OVER;
+                blend.SourceConstantAlpha = 255;
+                blend.AlphaFormat = AC_SRC_ALPHA;
+                HDC screen = GetDC(nullptr);
+                UpdateLayeredWindow(hwnd_, screen, &pt_dst, &wnd_sz, mem_dc_, &pt_src, 0, &blend, ULW_ALPHA);
+                ReleaseDC(nullptr, screen);
+                SelectObject(mem_dc_, old);
+            }
+            last_sprite_ = snap.sprite;
+            last_facing_left_ = snap.facing_left;
+            last_sz_ = sz;
+
+            if (!visible_) {
+                ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+                visible_ = true;
+            }
+            // Keep Homerunpet Real feeder right BEHIND Nuonuo so her head buries cleanly into the ceramic bowl!
+            if (pet_hwnd) {
+                SetWindowPos(hwnd_, pet_hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        } else {
+            POINT pt_dst = {snap.x, snap.y};
+            UpdateLayeredWindow(hwnd_, nullptr, &pt_dst, nullptr, nullptr, nullptr, 0, nullptr, 0);
+        }
+    }
+
+    static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        FeederWindow* self = nullptr;
+        if (msg == WM_NCCREATE) {
+            auto cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+            self = reinterpret_cast<FeederWindow*>(cs->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+            self->hwnd_ = hwnd;
+        } else {
+            self = reinterpret_cast<FeederWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        }
+        return self ? self->HandleMessage(msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
+    }
+
+private:
+    static constexpr size_t kCount = static_cast<size_t>(nuonuo::FeederSpriteId::Count);
+
+    HWND hwnd_ = nullptr;
+    HDC mem_dc_ = nullptr;
+    std::wstring assets_dir_;
+    std::array<HBITMAP, kCount> baked_left_ = {};
+    std::array<HBITMAP, kCount> baked_right_ = {};
+    int baked_size_ = 0;
+
+    bool visible_ = false;
+    nuonuo::FeederSpriteId last_sprite_ = nuonuo::FeederSpriteId::Count;
+    bool last_facing_left_ = true;
+    int last_sz_ = 0;
+    Callbacks cbs_;
+
+    bool mouse_down_ = false;
+    bool dragging_ = false;
+    POINT start_pt_ = {};
+    POINT grab_offset_ = {};
+
+    void ClearBaked() {
+        for (size_t i = 0; i < kCount; ++i) {
+            if (baked_left_[i]) { DeleteObject(baked_left_[i]); baked_left_[i] = nullptr; }
+            if (baked_right_[i]) { DeleteObject(baked_right_[i]); baked_right_[i] = nullptr; }
+        }
+        baked_size_ = 0;
+    }
+
+    static HBITMAP BakeOne(Gdiplus::Bitmap* src, int size_px, bool flip_x) {
+        void* bits = nullptr;
+        HBITMAP hbm = CreateLayeredDib(size_px, size_px, &bits);
+        if (!hbm || !bits) return nullptr;
+        std::memset(bits, 0, static_cast<size_t>(size_px) * static_cast<size_t>(size_px) * 4);
+        Gdiplus::Bitmap surface(size_px, size_px, size_px * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(bits));
+        Gdiplus::Graphics g(&surface);
+        g.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
+        g.SetCompositingQuality(Gdiplus::CompositingQualityHighQuality);
+        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+        if (src) {
+            if (flip_x) {
+                g.TranslateTransform(static_cast<Gdiplus::REAL>(size_px), 0.0f);
+                g.ScaleTransform(-1.0f, 1.0f);
+            }
+            g.DrawImage(src, 0, 0, size_px, size_px);
+        }
+        return hbm;
+    }
+
+    void BakeForSize(int size_px) {
+        ClearBaked();
+        baked_size_ = size_px;
+        static const wchar_t* kFiles[kCount] = {
+            L"feeder_empty.png",
+            L"feeder_dispense_1.png",
+            L"feeder_dispense_2.png",
+            L"feeder_full.png",
+            L"feeder_half.png",
+        };
+        for (size_t i = 0; i < kCount; ++i) {
+            std::wstring full = assets_dir_ + L"\\" + kFiles[i];
+            HANDLE fh = CreateFileW(full.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (fh == INVALID_HANDLE_VALUE) continue;
+            DWORD sz = GetFileSize(fh, nullptr);
+            if (sz > 0 && sz < 16 * 1024 * 1024) {
+                std::vector<BYTE> buf(sz);
+                DWORD read = 0;
+                if (ReadFile(fh, buf.data(), sz, &read, nullptr) && read == sz) {
+                    IStream* stream = SHCreateMemStream(buf.data(), read);
+                    if (stream) {
+                        auto bmp = std::make_unique<Gdiplus::Bitmap>(stream);
+                        if (bmp && bmp->GetLastStatus() == Gdiplus::Ok) {
+                            baked_left_[i] = BakeOne(bmp.get(), size_px, false);
+                            baked_right_[i] = BakeOne(bmp.get(), size_px, true);
+                        }
+                        stream->Release();
+                    }
+                }
+            }
+            CloseHandle(fh);
+        }
+    }
+
+    LRESULT HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
+        switch (msg) {
+            case WM_LBUTTONDOWN: {
+                SetCapture(hwnd_);
+                mouse_down_ = true;
+                dragging_ = false;
+                GetCursorPos(&start_pt_);
+                RECT rc = {};
+                GetWindowRect(hwnd_, &rc);
+                grab_offset_.x = start_pt_.x - rc.left;
+                grab_offset_.y = start_pt_.y - rc.top;
+                return 0;
+            }
+            case WM_MOUSEMOVE:
+                if (mouse_down_) {
+                    POINT cur = {};
+                    GetCursorPos(&cur);
+                    int dx0 = cur.x - start_pt_.x;
+                    int dy0 = cur.y - start_pt_.y;
+                    if (!dragging_ && (dx0 * dx0 + dy0 * dy0 >= 36)) {
+                        dragging_ = true;
+                        if (cbs_.on_begin_drag) cbs_.on_begin_drag();
+                    }
+                    if (dragging_ && cbs_.on_drag_to) {
+                        cbs_.on_drag_to(cur.x - grab_offset_.x, cur.y - grab_offset_.y);
+                    }
+                    return 0;
+                }
+                break;
+            case WM_LBUTTONUP:
+                if (mouse_down_) {
+                    ReleaseCapture();
+                    mouse_down_ = false;
+                    if (dragging_) {
+                        dragging_ = false;
+                        if (cbs_.on_end_drag) cbs_.on_end_drag();
+                    } else if (cbs_.on_dispense_click) {
+                        cbs_.on_dispense_click();
+                    }
+                    return 0;
+                }
+                break;
+            case WM_CAPTURECHANGED:
+                if (mouse_down_ || dragging_) {
+                    mouse_down_ = false;
+                    if (dragging_) {
+                        dragging_ = false;
+                        if (cbs_.on_end_drag) cbs_.on_end_drag();
+                    }
+                }
+                return 0;
+            case WM_RBUTTONUP:
+                if (cbs_.on_right_click) cbs_.on_right_click();
+                return 0;
+        }
+        return DefWindowProcW(hwnd_, msg, wp, lp);
+    }
+};
+
 class BubbleWindow {
 public:
     ~BubbleWindow() {
@@ -1142,6 +1397,14 @@ public:
         wc_tie.lpszClassName = kHairTieClassName;
         if (!RegisterClassExW(&wc_tie)) return false;
 
+        WNDCLASSEXW wc_feeder = {};
+        wc_feeder.cbSize = sizeof(wc_feeder);
+        wc_feeder.lpfnWndProc = FeederWindow::WndProc;
+        wc_feeder.hInstance = hinst_;
+        wc_feeder.hCursor = LoadCursorW(nullptr, IDC_HAND);
+        wc_feeder.lpszClassName = kFeederClassName;
+        if (!RegisterClassExW(&wc_feeder)) return false;
+
         DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         if (topmost_) ex |= WS_EX_TOPMOST;
         hwnd_ = CreateWindowExW(
@@ -1178,9 +1441,35 @@ public:
         };
         if (!hair_tie_.Create(hinst_, topmost_, std::move(tie_cbs))) return false;
 
+        FeederWindow::Callbacks feeder_cbs;
+        feeder_cbs.on_dispense_click = [this]() {
+            engine_.TriggerFeederDispense();
+            SyncVisuals(false);
+            UpdateTimerInterval();
+        };
+        feeder_cbs.on_begin_drag = [this]() {
+            engine_.BeginDragFeeder();
+        };
+        feeder_cbs.on_drag_to = [this](int x, int y) {
+            engine_.DragFeederTo(x, y);
+            SyncVisuals(false);
+        };
+        feeder_cbs.on_end_drag = [this]() {
+            engine_.EndDragFeeder();
+            SaveConfig();
+            SyncVisuals(false);
+        };
+        feeder_cbs.on_right_click = [this]() {
+            ShowContextMenu();
+        };
+        if (!feeder_.Create(hinst_, topmost_, assets_dir_, std::move(feeder_cbs))) return false;
+
         AddTrayIcon();
 
         engine_.InitSpawn();
+        if (saved_feeder_x_ >= 0) {
+            engine_.SetFeederPosX(saved_feeder_x_);
+        }
         if (saved_endless_parkour_) {
             engine_.SetEndlessParkour(true);
         }
@@ -1188,6 +1477,7 @@ public:
         ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
         SetWindowPos(hwnd_, topmost_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        feeder_.SetTopmost(topmost_, hwnd_);
 
         QueryPerformanceCounter(&qpc_last_);
         UpdateTimerInterval();
@@ -1219,9 +1509,11 @@ private:
     SpriteCache sprites_;
     BubbleWindow bubble_;
     HairTieWindow hair_tie_;
+    FeederWindow feeder_;
 
     bool topmost_ = true;
     bool saved_endless_parkour_ = false;
+    int saved_feeder_x_ = -1;
     float dpi_scale_ = 1.0f;
     int logical_size_ = 160;
     int active_timer_ms_ = 0;
@@ -1262,6 +1554,8 @@ private:
 
         topmost_ = (GetPrivateProfileIntW(L"Settings", L"Topmost", 1, config_path_.c_str()) != 0);
         engine_.SetMuteBubbles(GetPrivateProfileIntW(L"Settings", L"MuteBubbles", 0, config_path_.c_str()) != 0);
+        engine_.SetFeederEnabled(GetPrivateProfileIntW(L"Settings", L"ShowFeeder", 1, config_path_.c_str()) != 0);
+        saved_feeder_x_ = GetPrivateProfileIntW(L"Settings", L"FeederPosX", -1, config_path_.c_str());
     }
 
     void SaveConfig() {
@@ -1271,6 +1565,8 @@ private:
         WritePrivateProfileStringW(L"Settings", L"LogicalSize", std::to_wstring(logical_size_).c_str(), config_path_.c_str());
         WritePrivateProfileStringW(L"Settings", L"Topmost", topmost_ ? L"1" : L"0", config_path_.c_str());
         WritePrivateProfileStringW(L"Settings", L"MuteBubbles", engine_.MuteBubbles() ? L"1" : L"0", config_path_.c_str());
+        WritePrivateProfileStringW(L"Settings", L"ShowFeeder", engine_.FeederEnabled() ? L"1" : L"0", config_path_.c_str());
+        WritePrivateProfileStringW(L"Settings", L"FeederPosX", std::to_wstring(engine_.FeederPosX()).c_str(), config_path_.c_str());
     }
 
     void AddTrayIcon() {
@@ -1329,8 +1625,9 @@ private:
         bool vis_dirty = engine_.ConsumeDirtyVisual() || force_all;
         bool bub_dirty = engine_.ConsumeDirtyBubble() || force_all;
         bool tie_dirty = engine_.ConsumeDirtyTie() || force_all;
+        bool feeder_dirty = engine_.ConsumeDirtyFeeder() || force_all;
 
-        if (!pos_dirty && !vis_dirty && !bub_dirty && !tie_dirty) {
+        if (!pos_dirty && !vis_dirty && !bub_dirty && !tie_dirty && !feeder_dirty) {
             return;
         }
 
@@ -1361,6 +1658,9 @@ private:
 
         if (tie_dirty) {
             hair_tie_.Sync(engine_.HairTie());
+        }
+        if (feeder_dirty) {
+            feeder_.Sync(engine_.Feeder(), hwnd_);
         }
 
         if (snap.bubble_visible) {
@@ -1412,6 +1712,7 @@ private:
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         bubble_.SetTopmost(topmost_);
         hair_tie_.SetTopmost(topmost_);
+        feeder_.SetTopmost(topmost_, hwnd_);
         SaveConfig();
     }
 
@@ -1420,6 +1721,7 @@ private:
         if (!menu) return;
 
         AppendMenuW(menu, MF_STRING, IDM_SPEAK_NOW, L"💬 来一句抽象话");
+        AppendMenuW(menu, MF_STRING, IDM_FEEDER_DISPENSE, L"🥣 霍曼Real喂食器出粮！");
         AppendMenuW(menu, MF_STRING, IDM_THROW_TIE, L"➰ 扔一根皮筋逗糯糯");
         AppendMenuW(menu, MF_STRING, IDM_SOLO_HUNT, L"🎯 看糯糯独自伏击捕猎皮筋");
         AppendMenuW(menu, MF_STRING, IDM_STORY_BEG, L"🍖 触发讨食撒娇剧情");
@@ -1439,6 +1741,7 @@ private:
                     IDM_ENDLESS_PARKOUR, L"🔥 一直跑酷（持续爬墙跳）");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
+        AppendMenuW(menu, MF_STRING | (engine_.FeederEnabled() ? MF_CHECKED : 0), IDM_TOGGLE_FEEDER, L"🏠 显示霍曼Real喂食器");
         AppendMenuW(menu, MF_STRING | (engine_.MuteBubbles() ? MF_CHECKED : 0), IDM_MUTE_BUBBLES, L"🔇 静音气泡");
         AppendMenuW(menu, MF_STRING | (topmost_ ? MF_CHECKED : 0), IDM_TOPMOST, L"📌 始终置顶");
 
@@ -1468,6 +1771,14 @@ private:
             case IDM_SPEAK_NOW:
                 engine_.SetMuteBubbles(false);
                 engine_.TriggerSpeakNow();
+                break;
+            case IDM_FEEDER_DISPENSE:
+                engine_.TriggerFeederDispense();
+                SaveConfig();
+                break;
+            case IDM_TOGGLE_FEEDER:
+                engine_.SetFeederEnabled(!engine_.FeederEnabled());
+                SaveConfig();
                 break;
             case IDM_THROW_TIE:
                 engine_.TriggerThrowHairTieNow();

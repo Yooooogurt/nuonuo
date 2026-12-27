@@ -44,6 +44,7 @@ uint32_t MakeHighEntropySeed() {
 
 float SpriteHeadTopRatio(nuonuo::SpriteId id) {
     if (id == nuonuo::SpriteId::FlopSleep) return 0.42f;
+    if (id == nuonuo::SpriteId::EatBowl1 || id == nuonuo::SpriteId::EatBowl2) return 0.42f;
     if (id == nuonuo::SpriteId::StalkCrouch) return 0.36f;
     if (id == nuonuo::SpriteId::SkidDrift) return 0.36f;
     if (id == nuonuo::SpriteId::PounceBite1 || id == nuonuo::SpriteId::PounceBite2) return 0.36f;
@@ -303,6 +304,24 @@ NSString* ResolveQuotesEditablePath() {
 @end
 
 // ============================================================================
+// Interactive Homerunpet Real Feeder View (click to dispense, drag along Dock!)
+// ============================================================================
+@interface NuonuoFeederView : NSView {
+@public
+    NSImage* feederSprites_[static_cast<size_t>(nuonuo::FeederSpriteId::Count)];
+    nuonuo::FeederSnapshot snapshot_;
+    __weak NuonuoAppController* controller_;
+
+    BOOL mouseDown_;
+    BOOL dragging_;
+    NSPoint startGlobal_;
+    NSPoint grabOffset_;
+}
+- (void)loadSpritesFromDir:(NSString*)assetsDir;
+- (void)updateSnapshot:(const nuonuo::FeederSnapshot&)snap;
+@end
+
+// ============================================================================
 // Comic Speech Bubble View (Native CoreText + Full-Color Apple Color Emoji!)
 // ============================================================================
 @interface NuonuoBubbleView : NSView {
@@ -332,6 +351,10 @@ NSString* ResolveQuotesEditablePath() {
     NuonuoHairTieView* tieView_;
     BOOL tieVisible_;
 
+    NuonuoOverlayWindow* feederWindow_;
+    NuonuoFeederView* feederView_;
+    BOOL feederVisible_;
+
     NuonuoOverlayWindow* bubbleWindow_;
     NuonuoBubbleView* bubbleView_;
     BOOL bubbleVisible_;
@@ -347,11 +370,13 @@ NSString* ResolveQuotesEditablePath() {
 
     BOOL topmost_;
     BOOL savedEndlessParkour_;
+    int savedFeederX_;
     int logicalSize_;
 }
 - (void)syncVisualsForceAll:(BOOL)forceAll;
 - (void)updateTimerInterval;
 - (void)showContextMenuAtEvent:(NSEvent*)event;
+- (void)saveConfig;
 - (void)populateMenu:(NSMenu*)menu;
 @end
 
@@ -379,6 +404,8 @@ NSString* ResolveQuotesEditablePath() {
         "stalk_crouch.png",
         "pounce_bite_1.png",
         "pounce_bite_2.png",
+        "eat_bowl_1.png",
+        "eat_bowl_2.png",
         "talk_absurd.png",
         "grabbed_dangle.png",
         "nibble_chaos.png",
@@ -695,6 +722,119 @@ NSString* ResolveQuotesEditablePath() {
 @end
 
 // ----------------------------------------------------------------------------
+// NuonuoFeederView Implementation (Homerunpet Real Automatic Cat Feeder)
+// ----------------------------------------------------------------------------
+@implementation NuonuoFeederView
+
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent*)event { (void)event; return YES; }
+
+- (void)loadSpritesFromDir:(NSString*)assetsDir {
+    static const char* kFiles[static_cast<size_t>(nuonuo::FeederSpriteId::Count)] = {
+        "feeder_empty.png",
+        "feeder_dispense_1.png",
+        "feeder_dispense_2.png",
+        "feeder_full.png",
+        "feeder_half.png",
+    };
+    constexpr size_t kCnt = static_cast<size_t>(nuonuo::FeederSpriteId::Count);
+    for (size_t i = 0; i < kCnt; ++i) {
+        NSString* full = [assetsDir stringByAppendingPathComponent:[NSString stringWithUTF8String:kFiles[i]]];
+        feederSprites_[i] = [[NSImage alloc] initWithContentsOfFile:full];
+    }
+}
+
+- (void)updateSnapshot:(const nuonuo::FeederSnapshot&)snap {
+    snapshot_ = snap;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    CGContextRef ctx = [[NSGraphicsContext currentContext] CGContext];
+    if (!ctx) return;
+
+    CGFloat sz = static_cast<CGFloat>(std::max(72, snapshot_.size));
+    CGContextClearRect(ctx, self.bounds);
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+
+    constexpr size_t kCnt = static_cast<size_t>(nuonuo::FeederSpriteId::Count);
+    size_t idx = std::min(static_cast<size_t>(snapshot_.sprite), kCnt - 1);
+    NSImage* img = feederSprites_[idx] ? feederSprites_[idx] : feederSprites_[0];
+    if (!img) return;
+
+    CGContextSaveGState(ctx);
+    if (!snapshot_.facing_left) {
+        CGContextTranslateCTM(ctx, sz, 0.0);
+        CGContextScaleCTM(ctx, -1.0, 1.0);
+    }
+    [img drawInRect:NSMakeRect(0, 0, sz, sz)
+           fromRect:NSZeroRect
+          operation:NSCompositingOperationSourceOver
+           fraction:1.0
+     respectFlipped:YES
+              hints:@{NSImageHintInterpolation: @(NSImageInterpolationHigh)}];
+    CGContextRestoreGState(ctx);
+}
+
+- (void)mouseDown:(NSEvent*)event {
+    NuonuoAppController* ctrl = controller_;
+    if (!ctrl) return;
+    if (event.modifierFlags & NSEventModifierFlagControl) {
+        [ctrl showContextMenuAtEvent:event];
+        return;
+    }
+    mouseDown_ = YES;
+    dragging_ = NO;
+    startGlobal_ = TopLeftFromCocoaPoint([NSEvent mouseLocation]);
+    nuonuo::FeederSnapshot f = ctrl->engine_.Feeder();
+    grabOffset_ = NSMakePoint(startGlobal_.x - f.x, startGlobal_.y - f.y);
+}
+
+- (void)mouseDragged:(NSEvent*)event {
+    (void)event;
+    NuonuoAppController* ctrl = controller_;
+    if (!ctrl || !mouseDown_) return;
+    NSPoint cur = TopLeftFromCocoaPoint([NSEvent mouseLocation]);
+    CGFloat dx0 = cur.x - startGlobal_.x;
+    CGFloat dy0 = cur.y - startGlobal_.y;
+    if (!dragging_ && (dx0 * dx0 + dy0 * dy0 >= 36.0)) {
+        dragging_ = YES;
+        ctrl->engine_.BeginDragFeeder();
+    }
+    if (dragging_) {
+        ctrl->engine_.DragFeederTo(static_cast<int>(std::round(cur.x - grabOffset_.x)),
+                                   static_cast<int>(std::round(cur.y - grabOffset_.y)));
+        [ctrl syncVisualsForceAll:NO];
+    }
+}
+
+- (void)mouseUp:(NSEvent*)event {
+    (void)event;
+    NuonuoAppController* ctrl = controller_;
+    if (!ctrl || !mouseDown_) return;
+    mouseDown_ = NO;
+    if (dragging_) {
+        dragging_ = NO;
+        ctrl->engine_.EndDragFeeder();
+        [ctrl saveConfig];
+    } else {
+        ctrl->engine_.TriggerFeederDispense();
+    }
+    [ctrl syncVisualsForceAll:NO];
+    [ctrl updateTimerInterval];
+}
+
+- (void)rightMouseDown:(NSEvent*)event {
+    NuonuoAppController* ctrl = controller_;
+    if (ctrl) {
+        [ctrl showContextMenuAtEvent:event];
+    }
+}
+
+@end
+
+// ----------------------------------------------------------------------------
 // NuonuoBubbleView Implementation (Full-Color Apple Color Emoji via CoreText!)
 // ----------------------------------------------------------------------------
 @implementation NuonuoBubbleView
@@ -789,9 +929,11 @@ NSString* ResolveQuotesEditablePath() {
         engine_ = nuonuo::PetEngine(MakeHighEntropySeed());
         topmost_ = YES;
         savedEndlessParkour_ = NO;
+        savedFeederX_ = -1;
         logicalSize_ = 160;
         activeTimerMs_ = 0;
         tieVisible_ = NO;
+        feederVisible_ = NO;
         bubbleVisible_ = NO;
         lastBubbleFlipBelow_ = NO;
         lastBubbleTailX_ = 0;
@@ -821,6 +963,14 @@ NSString* ResolveQuotesEditablePath() {
     }
 
     engine_.SetMuteBubbles([ud boolForKey:@"MuteBubbles"] != NO);
+    if ([ud objectForKey:@"ShowFeeder"] != nil) {
+        engine_.SetFeederEnabled([ud boolForKey:@"ShowFeeder"] != NO);
+    } else {
+        engine_.SetFeederEnabled(true);
+    }
+    if ([ud objectForKey:@"FeederPosX"] != nil) {
+        savedFeederX_ = static_cast<int>([ud integerForKey:@"FeederPosX"]);
+    }
 }
 
 - (void)saveConfig {
@@ -830,6 +980,8 @@ NSString* ResolveQuotesEditablePath() {
     [ud setInteger:logicalSize_ forKey:@"LogicalSize"];
     [ud setBool:topmost_ forKey:@"Topmost"];
     [ud setBool:(engine_.MuteBubbles() ? YES : NO) forKey:@"MuteBubbles"];
+    [ud setBool:(engine_.FeederEnabled() ? YES : NO) forKey:@"ShowFeeder"];
+    [ud setInteger:engine_.FeederPosX() forKey:@"FeederPosX"];
     [ud synchronize];
 }
 
@@ -912,6 +1064,13 @@ NSString* ResolveQuotesEditablePath() {
     tieView_->controller_ = self;
     tieWindow_.contentView = tieView_;
 
+    // 2b. Interactive Homerunpet Real automatic feeder window
+    feederWindow_ = [self createOverlayWindowWithSize:NSMakeSize(156, 156) ignoresMouse:NO];
+    feederView_ = [[NuonuoFeederView alloc] initWithFrame:NSMakeRect(0, 0, 156, 156)];
+    feederView_->controller_ = self;
+    [feederView_ loadSpritesFromDir:assetsDir];
+    feederWindow_.contentView = feederView_;
+
     // 3. Speech bubble window (click-through)
     bubbleWindow_ = [self createOverlayWindowWithSize:NSMakeSize(120, 60) ignoresMouse:YES];
     bubbleView_ = [[NuonuoBubbleView alloc] initWithFrame:NSMakeRect(0, 0, 120, 60)];
@@ -927,12 +1086,18 @@ NSString* ResolveQuotesEditablePath() {
                                                object:nil];
 
     engine_.InitSpawn();
+    if (savedFeederX_ >= 0) {
+        engine_.SetFeederPosX(savedFeederX_);
+    }
     if (savedEndlessParkour_) {
         engine_.SetEndlessParkour(true);
     }
 
     [self syncVisualsForceAll:YES];
     [petWindow_ orderFrontRegardless];
+    if (feederVisible_) {
+        [feederWindow_ orderWindow:NSWindowBelow relativeTo:petWindow_.windowNumber];
+    }
 
     lastTickTime_ = CACurrentMediaTime();
     [self updateTimerInterval];
@@ -1110,8 +1275,9 @@ NSString* ResolveQuotesEditablePath() {
     bool visDirty = engine_.ConsumeDirtyVisual() || forceAll;
     bool bubDirty = engine_.ConsumeDirtyBubble() || forceAll;
     bool tieDirty = engine_.ConsumeDirtyTie() || forceAll;
+    bool feederDirty = engine_.ConsumeDirtyFeeder() || forceAll;
 
-    if (!posDirty && !visDirty && !bubDirty && !tieDirty) return;
+    if (!posDirty && !visDirty && !bubDirty && !tieDirty && !feederDirty) return;
 
     nuonuo::PetRenderSnapshot snap = engine_.Snapshot();
     int szPx = engine_.PetSize();
@@ -1153,6 +1319,30 @@ NSString* ResolveQuotesEditablePath() {
         }
     }
 
+    if (feederDirty) {
+        nuonuo::FeederSnapshot fs = engine_.Feeder();
+        if (!fs.visible) {
+            if (feederVisible_) {
+                [feederWindow_ orderOut:nil];
+                feederVisible_ = NO;
+            }
+        } else {
+            int fsz = std::max(72, fs.size);
+            NSPoint fOrigin = CocoaOriginFromTopLeft(fs.x, fs.y, fsz);
+            if (!feederVisible_ || static_cast<int>(std::round(feederWindow_.frame.size.width)) != fsz) {
+                [feederWindow_ setFrame:NSMakeRect(fOrigin.x, fOrigin.y, fsz, fsz) display:YES];
+                feederView_.frame = NSMakeRect(0, 0, fsz, fsz);
+            } else {
+                [feederWindow_ setFrameOrigin:fOrigin];
+            }
+            [feederView_ updateSnapshot:fs];
+            if (!feederVisible_) {
+                [feederWindow_ orderWindow:NSWindowBelow relativeTo:petWindow_.windowNumber];
+                feederVisible_ = YES;
+            }
+        }
+    }
+
     if (snap.bubble_visible) {
         if (bubDirty || posDirty || visDirty) {
             nuonuo::WorkArea area = QueryWorkAreaForTopLeftPoint(snap.x + szPx * 0.5, snap.y + szPx * 0.5);
@@ -1186,6 +1376,7 @@ NSString* ResolveQuotesEditablePath() {
     menu.autoenablesItems = NO;
 
     [menu addItem:[self itemWithTitle:@"💬 来一句抽象话" action:@selector(actSpeakNow:) checked:NO]];
+    [menu addItem:[self itemWithTitle:@"🥣 霍曼Real喂食器出粮！" action:@selector(actFeederDispense:) checked:NO]];
     [menu addItem:[self itemWithTitle:@"➰ 扔一根皮筋逗糯糯" action:@selector(actThrowTie:) checked:NO]];
     [menu addItem:[self itemWithTitle:@"🎯 看糯糯独自伏击捕猎皮筋" action:@selector(actSoloHunt:) checked:NO]];
     [menu addItem:[self itemWithTitle:@"🍖 触发讨食撒娇剧情" action:@selector(actBegStory:) checked:NO]];
@@ -1201,6 +1392,7 @@ NSString* ResolveQuotesEditablePath() {
     [menu addItem:[self itemWithTitle:@"🔥 一直跑酷（持续爬墙跳）" action:@selector(actToggleEndless:) checked:(engine_.EndlessParkour() ? YES : NO)]];
     [menu addItem:[NSMenuItem separatorItem]];
 
+    [menu addItem:[self itemWithTitle:@"🏠 显示霍曼Real喂食器" action:@selector(actToggleFeeder:) checked:(engine_.FeederEnabled() ? YES : NO)]];
     [menu addItem:[self itemWithTitle:@"🔇 静音气泡" action:@selector(actToggleMute:) checked:(engine_.MuteBubbles() ? YES : NO)]];
     [menu addItem:[self itemWithTitle:@"📌 始终置顶" action:@selector(actToggleTopmost:) checked:topmost_]];
 
@@ -1235,6 +1427,18 @@ NSString* ResolveQuotesEditablePath() {
     (void)sender;
     engine_.SetMuteBubbles(false);
     engine_.TriggerSpeakNow();
+    [self refreshAfterAction];
+}
+- (void)actFeederDispense:(id)sender {
+    (void)sender;
+    engine_.TriggerFeederDispense();
+    [self saveConfig];
+    [self refreshAfterAction];
+}
+- (void)actToggleFeeder:(id)sender {
+    (void)sender;
+    engine_.SetFeederEnabled(!engine_.FeederEnabled());
+    [self saveConfig];
     [self refreshAfterAction];
 }
 - (void)actThrowTie:(id)sender {
@@ -1308,7 +1512,11 @@ NSString* ResolveQuotesEditablePath() {
     NSWindowLevel lvl = topmost_ ? NSFloatingWindowLevel : NSNormalWindowLevel;
     petWindow_.level = lvl;
     tieWindow_.level = lvl;
+    feederWindow_.level = lvl;
     bubbleWindow_.level = lvl;
+    if (feederVisible_) {
+        [feederWindow_ orderWindow:NSWindowBelow relativeTo:petWindow_.windowNumber];
+    }
     [self saveConfig];
 }
 - (void)applyLogicalSize:(int)sz {

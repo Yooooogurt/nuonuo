@@ -9,6 +9,7 @@
 #define IDM_ZOOMIES             1005
 #define IDM_GRANDPA_SIT         1006
 #define IDM_SLEEP               1007
+#define IDM_FEEDER_DISPENSE     1008
 
 #define IDM_ROAM_TASKBAR        1010
 #define IDM_ROAM_FULLSCREEN     1011
@@ -16,6 +17,7 @@
 #define IDM_ENDLESS_PARKOUR     1013
 #define IDM_MUTE_BUBBLES        1014
 #define IDM_TOPMOST             1015
+#define IDM_TOGGLE_FEEDER       1016
 
 #define IDM_SIZE_SMALL          1020
 #define IDM_SIZE_MEDIUM         1021

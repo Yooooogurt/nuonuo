@@ -24,9 +24,20 @@ enum class SpriteId {
     StalkCrouch,
     PounceBite1,
     PounceBite2,
+    EatBowl1,
+    EatBowl2,
     TalkAbsurd,
     GrabbedDangle,
     NibbleChaos,
+    Count
+};
+
+enum class FeederSpriteId {
+    Empty = 0,
+    Dispense1,
+    Dispense2,
+    Full,
+    Half,
     Count
 };
 
@@ -42,6 +53,7 @@ enum class BehaviorStory {
     Parkour,          // 压低蓄力 -> 冲墙跳起蹬墙反跳(空洞骑士) -> 反向全速冲刺 -> 急刹漂移 -> 回血
     HairTieFetch,     // 叼皮筋来找你 -> 放脚边等你扔 -> 你扔后极速追猎按住啃咬 -> 叼回来继续让你扔(超时转独自捕猎!)
     HairTieSoloHunt,  // 把皮筋放原地 -> 溜到远处躲好 -> 压低身子伺机而动 -> 暴起冲刺飞扑按住啃咬!
+    FeederRush,       // 霍曼Real自动喂食器出粮 -> 最高优先级中断一切动作全速飞奔 -> 全身趴地埋头猛吃!
     PatrolAndPonder,  // 巡街溜达 -> 停下坐正眨眼盯你 -> 大叔坐思考猫生
     NapTime           // 慢走找位置 -> 眯眼打瞌睡 -> 瘫平深睡 -> 睡醒发呆
 };
@@ -66,6 +78,8 @@ enum class PetState {
     SoloStalk,        // Crouched low stalking the hair tie from across the desktop!
     ChaseTie,         // Full-speed hunting sprint toward flying/landed hair tie!
     PounceBite,       // Front paws pinning hair tie down & chewing/nibbling it!
+    RushToFeeder,     // Highest-priority turbo sprint to Homerunpet Real feeder!
+    EatFromFeeder,    // Whole body flat on ground, head buried below butt height gobbling kibble!
     TalkAbsurd,
     SquishPet,
     NibbleChaos,
@@ -105,6 +119,15 @@ struct HairTieSnapshot {
     float squash_y = 1.0f;
 };
 
+struct FeederSnapshot {
+    bool visible = false;
+    int x = 0;
+    int y = 0;
+    int size = 156;
+    bool facing_left = true; // true: tower on right, ceramic bowl opens left
+    FeederSpriteId sprite = FeederSpriteId::Empty;
+};
+
 struct PetRenderSnapshot {
     int x = 0;
     int y = 0;
@@ -131,6 +154,7 @@ public:
         area_ = area;
         ClampPosition();
         ClampTiePosition();
+        ClampFeederPosition();
         if (roam_mode_ == RoamMode::TaskbarOnly && !IsAirborneState(state_) && state_ != PetState::Grabbed) {
             double floor_y = TaskbarY();
             if (std::abs(y_ - floor_y) > 2.0) {
@@ -144,6 +168,7 @@ public:
         bool was_on_taskbar = (std::abs(y_ - TaskbarY()) < 6.0);
         pet_size_ = std::max(80, std::min(340, size_px));
         tie_size_ = std::max(30, static_cast<int>(std::round(pet_size_ * 0.25)));
+        feeder_size_ = std::max(78, static_cast<int>(std::round(pet_size_ * 0.98)));
         if (was_on_taskbar || roam_mode_ == RoamMode::TaskbarOnly) {
             if (!IsAirborneState(state_) && state_ != PetState::Grabbed) {
                 y_ = TaskbarY();
@@ -151,9 +176,11 @@ public:
         }
         ClampPosition();
         ClampTiePosition();
+        ClampFeederPosition();
         dirty_pos_ = true;
         dirty_visual_ = true;
         dirty_tie_ = true;
+        dirty_feeder_ = true;
     }
 
     int PetSize() const { return pet_size_; }
@@ -223,6 +250,7 @@ public:
     bool NeedsSmoothMotionTick() const {
         if (transition_alpha_ < 0.999f || squash_timer_ > 0.0 || effect_timer_ > 0.0) return true;
         if (tie_mode_ == HairTieMode::Flying || tie_squash_timer_ > 0.0) return true;
+        if (feeder_dispense_timer_ > 0.0) return true;
         switch (state_) {
             case PetState::Walk:
             case PetState::Zoomies:
@@ -241,6 +269,8 @@ public:
             case PetState::SoloStalk:
             case PetState::ChaseTie:
             case PetState::PounceBite:
+            case PetState::RushToFeeder:
+            case PetState::EatFromFeeder:
                 return true;
             default:
                 return false;
@@ -252,7 +282,16 @@ public:
     }
 
     void InitSpawn() {
-        x_ = area_.right - pet_size_ - 280;
+        // Place Homerunpet Real automatic feeder cleanly near the right corner of taskbar/Dock!
+        if (!feeder_pos_initialized_) {
+            feeder_x_ = static_cast<double>(area_.right - feeder_size_ - 22);
+            feeder_y_ = FeederFloorY();
+            feeder_pos_initialized_ = true;
+            ClampFeederPosition();
+        }
+        next_auto_dispense_in_ = RandRange(65.0, 115.0);
+
+        x_ = area_.right - pet_size_ - feeder_size_ - 140;
         y_ = TaskbarY();
         ClampPosition();
         facing_right_ = false;
@@ -266,6 +305,91 @@ public:
         dirty_pos_ = true;
         dirty_visual_ = true;
         dirty_bubble_ = true;
+        dirty_feeder_ = true;
+    }
+
+    // === Homerunpet Real Automatic Feeder Controls ===
+
+    void SetFeederEnabled(bool enable) {
+        if (feeder_enabled_ == enable) return;
+        feeder_enabled_ = enable;
+        if (!feeder_enabled_) {
+            feeder_dispense_timer_ = 0.0;
+            feeder_food_level_ = 0.0;
+            feeder_pending_rush_ = false;
+            if (story_ == BehaviorStory::FeederRush) {
+                story_ = BehaviorStory::None;
+                EnterState(PetState::IdleSit, 2.0);
+            }
+        } else {
+            ClampFeederPosition();
+            next_auto_dispense_in_ = RandRange(55.0, 100.0);
+        }
+        dirty_feeder_ = true;
+    }
+
+    bool FeederEnabled() const { return feeder_enabled_; }
+
+    void SetFeederPosX(int x) {
+        feeder_x_ = static_cast<double>(x);
+        feeder_y_ = FeederFloorY();
+        feeder_pos_initialized_ = true;
+        ClampFeederPosition();
+        dirty_feeder_ = true;
+    }
+
+    int FeederPosX() const { return static_cast<int>(std::round(feeder_x_)); }
+
+    void BeginDragFeeder() {
+        feeder_dragging_ = true;
+    }
+
+    void DragFeederTo(int x, int /*y*/) {
+        feeder_dragging_ = true;
+        feeder_x_ = static_cast<double>(x);
+        feeder_y_ = FeederFloorY();
+        feeder_pos_initialized_ = true;
+        ClampFeederPosition();
+        dirty_feeder_ = true;
+        // If Nuonuo is actively eating while user slides the feeder, keep her nose aligned in the bowl!
+        if (state_ == PetState::EatFromFeeder) {
+            x_ = ComputeFeederEatX();
+            y_ = TaskbarY();
+            facing_right_ = feeder_facing_left_;
+            ClampPosition();
+            dirty_pos_ = true;
+            dirty_visual_ = true;
+        }
+    }
+
+    void EndDragFeeder() {
+        feeder_dragging_ = false;
+        ClampFeederPosition();
+        dirty_feeder_ = true;
+    }
+
+    // Dispense fresh kibble from Homerunpet Real!
+    // HIGHEST-PRIORITY INTERRUPT: No matter what Nuonuo is doing (sleeping, parkour, chasing hair tie,
+    // begging, grandpa sit...), she IMMEDIATELY drops everything and sprints full-speed to bury her head in the bowl!
+    void TriggerFeederDispense() {
+        feeder_enabled_ = true;
+        if (!feeder_pos_initialized_) {
+            feeder_x_ = static_cast<double>(area_.right - feeder_size_ - 22);
+            feeder_y_ = FeederFloorY();
+            feeder_pos_initialized_ = true;
+        }
+        ClampFeederPosition();
+        feeder_dispense_timer_ = 1.05;
+        feeder_dispense_anim_ = 0.0;
+        feeder_food_level_ = 1.0;
+        next_auto_dispense_in_ = RandRange(75.0, 130.0);
+        dirty_feeder_ = true;
+
+        if (state_ == PetState::Grabbed) {
+            feeder_pending_rush_ = true;
+            return;
+        }
+        StartFeederRush();
     }
 
     void TriggerSpeakNow() {
@@ -406,6 +530,14 @@ public:
     }
 
     void OnPetClicked() {
+        // Never interrupt frantic gobbling when her head is buried in the Homerunpet Real bowl!
+        if (state_ == PetState::EatFromFeeder) {
+            if (!mute_bubbles_) {
+                std::string line = quotes_.Pick(QuoteCategory::FeederEat, rng_, 0.15);
+                ShowBubble(line, EstimateBubbleDuration(line));
+            }
+            return;
+        }
         if (state_ == PetState::BegMeow || state_ == PetState::BegFlopActCute) {
             story_ = BehaviorStory::None;
             story_step_ = 0;
@@ -489,6 +621,11 @@ public:
     void EndDrag() {
         if (state_ == PetState::Grabbed) {
             tilt_deg_ = 0.0f;
+            if (feeder_enabled_ && (feeder_pending_rush_ || feeder_food_level_ > 0.05)) {
+                feeder_pending_rush_ = false;
+                StartFeederRush();
+                return;
+            }
             if (roam_mode_ == RoamMode::TaskbarOnly && std::abs(y_ - TaskbarY()) > 4.0) {
                 vy_ = 0.0;
                 EnterState(PetState::SettleToTaskbar, 4.0);
@@ -552,8 +689,9 @@ public:
             }
         }
 
-        // Advance hair-tie 2D physics
+        // Advance hair-tie 2D physics & Homerunpet Real feeder schedule/dispense animation
         UpdateHairTiePhysics(dt);
+        UpdateFeeder(dt);
 
         // Update speech bubble lifetime
         if (bubble_timer_ > 0.0) {
@@ -568,7 +706,8 @@ public:
         // Ambient autonomous quotes (avoid clobbering scripted beats)
         bool in_scripted = (state_ == PetState::BegMeow || state_ == PetState::BegFlopActCute ||
                             state_ == PetState::WaitForThrow || state_ == PetState::SoloStalk ||
-                            state_ == PetState::PounceBite || state_ == PetState::WallKickCling);
+                            state_ == PetState::PounceBite || state_ == PetState::WallKickCling ||
+                            state_ == PetState::RushToFeeder || state_ == PetState::EatFromFeeder);
         if (!mute_bubbles_ && !in_scripted && state_ != PetState::Grabbed) {
             next_auto_quote_in_ -= dt;
             if (next_auto_quote_in_ <= 0.0) {
@@ -678,6 +817,12 @@ public:
             case PetState::PounceBite:
                 UpdatePounceBite();
                 break;
+            case PetState::RushToFeeder:
+                UpdateRushToFeeder(dt);
+                break;
+            case PetState::EatFromFeeder:
+                UpdateEatFromFeeder(dt);
+                break;
         }
 
         if (state_ != PetState::Grabbed && state_remaining_ <= 0.0) {
@@ -701,13 +846,14 @@ public:
             dirty_visual_ = true;
         }
 
-        return dirty_pos_ || dirty_visual_ || dirty_bubble_ || dirty_tie_;
+        return dirty_pos_ || dirty_visual_ || dirty_bubble_ || dirty_tie_ || dirty_feeder_;
     }
 
     bool ConsumeDirtyPos() { bool v = dirty_pos_; dirty_pos_ = false; return v; }
     bool ConsumeDirtyVisual() { bool v = dirty_visual_; dirty_visual_ = false; return v; }
     bool ConsumeDirtyBubble() { bool v = dirty_bubble_; dirty_bubble_ = false; return v; }
     bool ConsumeDirtyTie() { bool v = dirty_tie_; dirty_tie_ = false; return v; }
+    bool ConsumeDirtyFeeder() { bool v = dirty_feeder_; dirty_feeder_ = false; return v; }
 
     PetRenderSnapshot Snapshot() const {
         PetRenderSnapshot s;
@@ -742,6 +888,17 @@ public:
         t.squash_x = tie_squash_x_;
         t.squash_y = tie_squash_y_;
         return t;
+    }
+
+    FeederSnapshot Feeder() const {
+        FeederSnapshot f;
+        f.visible = feeder_enabled_;
+        f.x = static_cast<int>(std::round(feeder_x_));
+        f.y = static_cast<int>(std::round(feeder_y_));
+        f.size = feeder_size_;
+        f.facing_left = feeder_facing_left_;
+        f.sprite = CurrentFeederSprite();
+        return f;
     }
 
 private:
@@ -779,6 +936,21 @@ private:
     bool tie_dragging_ = false;
     double fetch_return_x_ = 500.0;
     int solo_hunt_rounds_left_ = 0;
+
+    // Homerunpet Real automatic feeder state
+    bool feeder_enabled_ = true;
+    bool feeder_pos_initialized_ = false;
+    bool feeder_dragging_ = false;
+    bool feeder_facing_left_ = true;
+    int feeder_size_ = 156;
+    double feeder_x_ = 1600.0;
+    double feeder_y_ = 880.0;
+    double feeder_dispense_timer_ = 0.0;
+    double feeder_dispense_anim_ = 0.0;
+    double feeder_food_level_ = 0.0; // 0 = empty, 0.5 = half, 1.0 = full
+    double next_auto_dispense_in_ = 85.0;
+    bool feeder_pending_rush_ = false;
+    FeederSpriteId last_feeder_sprite_ = FeederSpriteId::Empty;
 
     // Coherent behavior story state
     BehaviorStory story_ = BehaviorStory::None;
@@ -833,6 +1005,7 @@ private:
     bool dirty_visual_ = true;
     bool dirty_bubble_ = false;
     bool dirty_tie_ = false;
+    bool dirty_feeder_ = true;
 
     QuoteBank quotes_;
     std::mt19937 rng_;
@@ -844,7 +1017,8 @@ private:
                st == PetState::WallApproachLeap || st == PetState::WallKickCling ||
                st == PetState::WallKickLaunch || st == PetState::SkidDrift ||
                st == PetState::ParkourCrouch || st == PetState::SettleToTaskbar ||
-               st == PetState::CarryTie || st == PetState::ChaseTie;
+               st == PetState::CarryTie || st == PetState::ChaseTie ||
+               st == PetState::RushToFeeder;
     }
 
     static bool IsAirborneState(PetState st) {
@@ -858,6 +1032,45 @@ private:
 
     double TieFloorY() const {
         return static_cast<double>(std::max(area_.top, area_.bottom - tie_size_ - 2));
+    }
+
+    double FeederFloorY() const {
+        return static_cast<double>(std::max(area_.top, area_.bottom - feeder_size_));
+    }
+
+    void ClampFeederPosition() {
+        double min_x = static_cast<double>(area_.left + 8);
+        double max_x = static_cast<double>(std::max(area_.left + 8, area_.right - feeder_size_ - 8));
+        feeder_x_ = std::max(min_x, std::min(max_x, feeder_x_));
+        feeder_y_ = FeederFloorY();
+        double mid_x = (area_.left + area_.right) * 0.5;
+        bool new_facing_left = ((feeder_x_ + feeder_size_ * 0.5) >= mid_x);
+        if (new_facing_left != feeder_facing_left_) {
+            feeder_facing_left_ = new_facing_left;
+            dirty_feeder_ = true;
+        }
+    }
+
+    // Exact X coordinate where Nuonuo's buried head sits dead-center inside the white ceramic bowl!
+    double ComputeFeederEatX() const {
+        double bowl_cx = feeder_facing_left_
+            ? (feeder_x_ + feeder_size_ * 0.29)
+            : (feeder_x_ + feeder_size_ * 0.71);
+        double eat_x = feeder_facing_left_
+            ? (bowl_cx - pet_size_ * 0.81)
+            : (bowl_cx - pet_size_ * 0.19);
+        double max_x = static_cast<double>(std::max(area_.left, area_.right - pet_size_));
+        return std::max(static_cast<double>(area_.left), std::min(max_x, eat_x));
+    }
+
+    FeederSpriteId CurrentFeederSprite() const {
+        if (feeder_dispense_timer_ > 0.0) {
+            int phase = static_cast<int>(feeder_dispense_anim_ / 0.14) % 2;
+            return (phase == 0) ? FeederSpriteId::Dispense1 : FeederSpriteId::Dispense2;
+        }
+        if (feeder_food_level_ > 0.52) return FeederSpriteId::Full;
+        if (feeder_food_level_ > 0.05) return FeederSpriteId::Half;
+        return FeederSpriteId::Empty;
     }
 
     double RandRange(double lo, double hi) {
@@ -950,6 +1163,8 @@ private:
             case PetState::WaitForThrow: return QuoteCategory::TieBring;
             case PetState::SoloStalk: return QuoteCategory::TieStalk;
             case PetState::PounceBite: return QuoteCategory::TieBite;
+            case PetState::RushToFeeder: return QuoteCategory::FeederDispense;
+            case PetState::EatFromFeeder: return QuoteCategory::FeederEat;
             case PetState::SquishPet:
             case PetState::NibbleChaos: return QuoteCategory::Pet;
             case PetState::Grabbed: return QuoteCategory::Grab;
@@ -1030,6 +1245,10 @@ private:
                 current_sprite_ = SpriteId::PounceBite1;
                 current_speed_px_ = 0.0;
                 break;
+            case PetState::EatFromFeeder:
+                current_sprite_ = SpriteId::EatBowl1;
+                current_speed_px_ = 0.0;
+                break;
             case PetState::Walk:
             case PetState::CarryTie:
                 current_sprite_ = SpriteId::Walk1;
@@ -1037,13 +1256,15 @@ private:
                 break;
             case PetState::Zoomies:
             case PetState::ChaseTie:
+            case PetState::RushToFeeder:
                 current_sprite_ = SpriteId::Run1;
                 stride_accum_px_ = 0.0;
                 break;
         }
 
         bool fast_snap = (st == PetState::WallKickCling || st == PetState::WallKickLaunch ||
-                          st == PetState::SkidDrift || st == PetState::PounceBite);
+                          st == PetState::SkidDrift || st == PetState::PounceBite ||
+                          st == PetState::EatFromFeeder || st == PetState::RushToFeeder);
         if (smooth_crossfade && !fast_snap && old_sprite != current_sprite_) {
             prev_sprite_ = old_sprite;
             transition_alpha_ = 0.0f;
@@ -1254,7 +1475,76 @@ private:
         TriggerSquash(1.10f, 0.88f, 0.24);
     }
 
+    void StartFeederRush() {
+        HideHairTie();
+        story_ = BehaviorStory::FeederRush;
+        story_step_ = 0;
+        vx_ = 0.0;
+        vy_ = 0.0;
+        tilt_deg_ = 0.0f;
+        target_x_ = ComputeFeederEatX();
+        target_y_ = TaskbarY();
+        facing_right_ = (std::abs(target_x_ - x_) > 4.0) ? (target_x_ >= x_) : feeder_facing_left_;
+        if (!mute_bubbles_) {
+            std::string line = quotes_.Pick(QuoteCategory::FeederDispense, rng_, 0.25);
+            ShowBubble(line, EstimateBubbleDuration(line));
+        }
+        // If already standing right beside the bowl, dive straight in! Otherwise snappy spring -> turbo sprint!
+        if (std::hypot(target_x_ - x_, target_y_ - y_) <= 28.0 * SizeFactor()) {
+            BeginEatingFromFeeder();
+        } else {
+            EnterState(PetState::ParkourCrouch, 0.12, false);
+        }
+    }
+
+    void BeginEatingFromFeeder() {
+        x_ = ComputeFeederEatX();
+        y_ = TaskbarY();
+        ClampPosition();
+        facing_right_ = feeder_facing_left_;
+        hop_offset_y_ = 0;
+        tilt_deg_ = 0.0f;
+        story_step_ = 2;
+        EnterState(PetState::EatFromFeeder, RandRange(5.6, 7.2), false);
+        TriggerSquash(1.10f, 0.88f, 0.22);
+        if (!mute_bubbles_) {
+            std::string line = quotes_.Pick(QuoteCategory::FeederEat, rng_, 0.25);
+            ShowBubble(line, EstimateBubbleDuration(line));
+        }
+    }
+
     void AdvanceStoryOrPickNext() {
+        // FeederRush has absolute top priority even over EndlessParkour!
+        if (story_ == BehaviorStory::FeederRush) {
+            if (state_ == PetState::ParkourCrouch) {
+                double sf = SizeFactor();
+                max_speed_px_ = RandRange(580.0, 660.0) * sf;
+                current_speed_px_ = max_speed_px_ * 0.85;
+                EnterState(PetState::RushToFeeder, 8.0, false);
+                TriggerSquash(0.88f, 1.14f, 0.16);
+                return;
+            } else if (state_ == PetState::RushToFeeder) {
+                BeginEatingFromFeeder();
+                return;
+            } else if (state_ == PetState::EatFromFeeder) {
+                feeder_food_level_ = 0.0;
+                dirty_feeder_ = true;
+                story_ = BehaviorStory::None;
+                story_step_ = 0;
+                // After gobbling the whole bowl, settle happily (or resume endless parkour if enabled!)
+                if (endless_parkour_ && roam_mode_ != RoamMode::StayPut) {
+                    StartParkourStory(false);
+                } else if (RandRange(0.0, 1.0) < 0.55) {
+                    EnterState(PetState::GrandpaSit, RandRange(5.5, 9.0));
+                    TriggerSquash(1.06f, 0.94f, 0.22);
+                } else {
+                    EnterState(PetState::FlopSleep, RandRange(7.5, 12.0));
+                    TriggerSquash(1.10f, 0.90f, 0.24);
+                }
+                return;
+            }
+        }
+
         // Endless Parkour override: keep charging walls, Hollow-Knight wall-kicking, and drifting!
         if (endless_parkour_ && roam_mode_ != RoamMode::StayPut) {
             if (state_ == PetState::ParkourCrouch) {
@@ -1961,6 +2251,76 @@ private:
             if (std::abs(dx) > 2.0) facing_right_ = (dx > 0.0);
         }
         AdvanceRunCycle(std::max(step, 4.0 * sf));
+    }
+
+    void UpdateFeeder(double dt) {
+        if (!feeder_enabled_) return;
+
+        if (feeder_dispense_timer_ > 0.0) {
+            feeder_dispense_timer_ = std::max(0.0, feeder_dispense_timer_ - dt);
+            feeder_dispense_anim_ += dt;
+        } else if (feeder_food_level_ <= 0.01 &&
+                   story_ != BehaviorStory::FeederRush &&
+                   state_ != PetState::Grabbed &&
+                   !feeder_dragging_) {
+            // Periodic automatic dispensing just like a real scheduled Homerunpet Real feeder!
+            next_auto_dispense_in_ -= dt;
+            if (next_auto_dispense_in_ <= 0.0) {
+                TriggerFeederDispense();
+            }
+        }
+
+        FeederSpriteId cur = CurrentFeederSprite();
+        if (cur != last_feeder_sprite_) {
+            last_feeder_sprite_ = cur;
+            dirty_feeder_ = true;
+        }
+    }
+
+    void UpdateRushToFeeder(double dt) {
+        double sf = SizeFactor();
+        double desired_x = ComputeFeederEatX();
+        double desired_y = TaskbarY();
+        if (roam_mode_ == RoamMode::TaskbarOnly) {
+            y_ = desired_y;
+        }
+
+        double dx = desired_x - x_;
+        double dy = desired_y - y_;
+        double dist = std::hypot(dx, dy);
+
+        double accel = 1850.0 * sf;
+        current_speed_px_ = std::min(max_speed_px_, current_speed_px_ + accel * dt);
+        double step = std::min(dist, current_speed_px_ * dt);
+
+        if (dist <= step + 8.0 * sf) {
+            BeginEatingFromFeeder();
+            return;
+        }
+
+        x_ += (dx / dist) * step;
+        y_ += (dy / dist) * step;
+        ClampPosition();
+        if (std::abs(dx) > 1.5) facing_right_ = (dx > 0.0);
+        AdvanceRunCycle(std::max(step, 5.0 * sf));
+    }
+
+    void UpdateEatFromFeeder(double dt) {
+        (void)dt;
+        hop_offset_y_ = 0;
+        facing_right_ = feeder_facing_left_;
+        // Vigorous head-buried gobbling cycle ("把头全部埋到猫粮碗里猛吃")!
+        double cycle = std::fmod(anim_timer_, 0.24) / 0.24;
+        current_sprite_ = (cycle < 0.52) ? SpriteId::EatBowl1 : SpriteId::EatBowl2;
+        double munch = std::sin(cycle * 2.0 * kPi);
+        scale_x_ = 1.0f + static_cast<float>(munch * 0.018);
+        scale_y_ = 1.0f - static_cast<float>(munch * 0.022);
+        tilt_deg_ = 0.0f;
+
+        // Steadily deplete kibble mound in the Homerunpet Real ceramic bowl as Nuonuo eats!
+        double total_dur = std::max(1.0, state_elapsed_ + state_remaining_);
+        double remain_frac = std::max(0.0, std::min(1.0, state_remaining_ / total_dur));
+        feeder_food_level_ = remain_frac;
     }
 
     void AdvanceRunCycle(double step) {

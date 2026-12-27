@@ -707,12 +707,121 @@ def generate_cycles(sheet_path: str, out_dir: str, preview_dir: str):
     bite2_hi = draw_hair_tie_clamped(bite2_base, paw_x=paw2_x, paw_y=paw2_y, mouth_x=m2x, mouth_y=m2y + 2.0, stretched=True)
     b2_img = save_single_pose(bite2_hi, "pounce_bite_2", max_w=246, max_h=172, align="bottom", bottom_margin=10)
 
+    # 6. eat_bowl_1 & eat_bowl_2: Nuonuo's iconic Homerunpet Real feeder gobbling posture!
+    #    - Entire body & all four folded legs rest COMPLETELY FLAT on the ground ("整个身子全部趴到地上")!
+    #    - Rounded fluffy rump sits slightly higher behind while her HEAD plunges DEEP DOWN into the bowl
+    #      so top of head & ears are VISIBLY LOWER than her butt ("头的高度比屁股还低")!
+    def add_neck_bridge(img: Image.Image, p_dict: dict):
+        # Smooth white fluffy neck/shoulder fur connecting lowered head seamlessly into torso
+        bridge = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        bd = ImageDraw.Draw(bridge)
+        bd.ellipse([292, 232, 376, 294], fill=(246, 243, 236, 255))
+        # Composite UNDER head by blending with original torso? Easier: re-render with neck fill under head!
+        return img
+
+    def render_eat_pose(p_dict: dict):
+        # Render torso+legs+tail first, seal neck fur bridge cleanly, then composite lowered head on top!
+        ox, oy = 88.0, 74.0
+        canvas_w, canvas_h = 540, 440
+        body_dx = p_dict.get("body_dx", 0.0)
+        body_dy = p_dict.get("body_dy", 0.0)
+        body_tilt = p_dict.get("body_tilt", 0.0)
+        body_sx = p_dict.get("body_sx", 1.0)
+        body_sy = p_dict.get("body_sy", 1.0)
+        tcx, tcy = parts["torso_center"]
+
+        def body_pt(local_pt):
+            lx = (local_pt[0] - tcx) * body_sx
+            ly = (local_pt[1] - tcy) * body_sy
+            rad = math.radians(body_tilt)
+            return (ox + tcx + lx * math.cos(rad) - ly * math.sin(rad) + body_dx,
+                    oy + tcy + lx * math.sin(rad) + ly * math.cos(rad) + body_dy)
+
+        canvas = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        # Tail low resting behind
+        tail_dst = body_pt(parts["tail_pivot"])
+        canvas = Image.alpha_composite(canvas, warp_tail_wave(
+            parts["tail"], parts["tail_pivot"],
+            p_dict["tail_base"] + body_tilt * 0.45, p_dict["tail_wave"],
+            canvas_w, canvas_h, tail_dst
+        ))
+        hind_lift_y = p_dict["hind_lift_y"]
+        front_lift_y = p_dict["front_lift_y"]
+        # Far legs tucked completely flat on floor
+        canvas = Image.alpha_composite(canvas, warp_leg_articulated(
+            parts["hind_far"], parts["hind_pivot"], p_dict["fh_ang"], p_dict["fh_knee"],
+            canvas_w, canvas_h, body_pt((parts["hind_pivot"][0] + 28.0, parts["hind_pivot"][1] - 5.0 - hind_lift_y)),
+            joint_x=-24.0, joint_y=36.0
+        ))
+        canvas = Image.alpha_composite(canvas, warp_leg_articulated(
+            parts["front_far"], parts["front_pivot"], p_dict["ff_ang"], p_dict["ff_knee"],
+            canvas_w, canvas_h, body_pt((parts["front_pivot"][0] + 22.0, parts["front_pivot"][1] - 5.0 - front_lift_y)),
+            joint_x=0.0, joint_y=38.0
+        ))
+        # Torso resting flat on floor with gentle rounded butt higher than lowered shoulders
+        canvas = Image.alpha_composite(canvas, transform_part(
+            parts["torso"], parts["torso_center"], body_tilt, body_sx, body_sy,
+            canvas_w, canvas_h, (ox + tcx + body_dx, oy + tcy + body_dy)
+        ))
+        # Near legs folded flat on floor
+        canvas = Image.alpha_composite(canvas, warp_leg_articulated(
+            parts["hind_near"], parts["hind_pivot"], p_dict["nh_ang"], p_dict["nh_knee"],
+            canvas_w, canvas_h, body_pt((parts["hind_pivot"][0], parts["hind_pivot"][1] - hind_lift_y)),
+            joint_x=-24.0, joint_y=36.0
+        ))
+        canvas = Image.alpha_composite(canvas, warp_leg_articulated(
+            parts["front_near"], parts["front_pivot"], p_dict["nf_ang"], p_dict["nf_knee"],
+            canvas_w, canvas_h, body_pt((parts["front_pivot"][0], parts["front_pivot"][1] - front_lift_y)),
+            joint_x=0.0, joint_y=38.0
+        ))
+        # Seamless white fur neck bridge between shoulder & buried head (no stray inner ink lines!)
+        hd = body_pt(parts["head_pivot"])
+        hd = (hd[0] + p_dict.get("head_dx", 0.0), hd[1] + p_dict.get("head_dy", 0.0))
+        neck = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        nd = ImageDraw.Draw(neck)
+        nd.ellipse([hd[0] - 52, hd[1] - 32, hd[0] + 14, hd[1] + 24], fill=(246, 243, 236, 255))
+        canvas = Image.alpha_composite(canvas, neck)
+        # Head plunged deep down into the bowl (top of head/ears LOWER than rump!)
+        canvas = Image.alpha_composite(canvas, transform_part(
+            parts["head"], parts["head_pivot"], p_dict["head_tilt"], 0.96, 0.96,
+            canvas_w, canvas_h, hd
+        ))
+        return canvas
+
+    eat1_params = {
+        "body_dx": 0.0, "body_dy": 38.0,
+        "body_tilt": 1.0,
+        "body_sx": 1.08, "body_sy": 0.90,
+        "hind_lift_y": 32.0, "front_lift_y": 38.0,
+        "tail_base": -84.0, "tail_wave": 6.0,
+        "nh_ang": -24.0, "nh_knee": -46.0,
+        "fh_ang": -14.0, "fh_knee": -40.0,
+        "nf_ang": 30.0, "nf_knee": -62.0,
+        "ff_ang": 36.0, "ff_knee": -56.0,
+        "head_tilt": 48.0, "head_dx": 14.0, "head_dy": 34.0,
+    }
+    e1_img = save_single_pose(render_eat_pose(eat1_params), "eat_bowl_1", max_w=248, max_h=150, align="bottom", bottom_margin=10)
+
+    eat2_params = {
+        "body_dx": 0.0, "body_dy": 38.0,
+        "body_tilt": 0.5,
+        "body_sx": 1.07, "body_sy": 0.91,
+        "hind_lift_y": 32.0, "front_lift_y": 38.0,
+        "tail_base": -74.0, "tail_wave": -10.0,
+        "nh_ang": -24.0, "nh_knee": -46.0,
+        "fh_ang": -14.0, "fh_knee": -40.0,
+        "nf_ang": 30.0, "nf_knee": -62.0,
+        "ff_ang": 36.0, "ff_knee": -56.0,
+        "head_tilt": 40.0, "head_dx": 12.0, "head_dy": 28.0,
+    }
+    e2_img = save_single_pose(render_eat_pose(eat2_params), "eat_bowl_2", max_w=248, max_h=150, align="bottom", bottom_margin=10)
+
     # Optional visual verification strips when preview_dir is provided
     if preview_dir:
         os.makedirs(preview_dir, exist_ok=True)
         sig_cell = 230
-        sig_strip = Image.new("RGB", (5 * sig_cell, sig_cell), (38, 44, 54))
-        for i, im in enumerate([wk_img, sd_img, st_img, b1_img, b2_img]):
+        sig_strip = Image.new("RGB", (7 * sig_cell, sig_cell), (38, 44, 54))
+        for i, im in enumerate([wk_img, sd_img, st_img, b1_img, b2_img, e1_img, e2_img]):
             sm = im.resize((210, 210), Image.LANCZOS)
             sig_strip.paste(sm, (i * sig_cell + 10, 10), sm)
         sig_strip.save(os.path.join(preview_dir, "rigged_signature.png"), "PNG")

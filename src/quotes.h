@@ -37,6 +37,8 @@ enum class QuoteCategory {
     TieSoloStart,
     TieStalk,
     TieBite,
+    FeederDispense,
+    FeederEat,
     Count
 };
 
@@ -289,6 +291,8 @@ private:
         if (tag == "tie_solo_start") return QuoteCategory::TieSoloStart;
         if (tag == "tie_stalk") return QuoteCategory::TieStalk;
         if (tag == "tie_bite") return QuoteCategory::TieBite;
+        if (tag == "feeder_dispense") return QuoteCategory::FeederDispense;
+        if (tag == "feeder_eat") return QuoteCategory::FeederEat;
         return QuoteCategory::Any;
     }
 
@@ -359,6 +363,12 @@ private:
         };
         buckets_[static_cast<size_t>(QuoteCategory::TieBite)] = {
             "按住！啃两口！我一个耗油跟直接把皮筋嚼碎！"
+        };
+        buckets_[static_cast<size_t>(QuoteCategory::FeederDispense)] = {
+            "霍曼出粮了！！天塌下来也别拦本董事长干饭！"
+        };
+        buckets_[static_cast<size_t>(QuoteCategory::FeederEat)] = {
+            "库哧库哧库哧……整颗头埋碗里猛炫，勿扰！"
         };
     }
 };
